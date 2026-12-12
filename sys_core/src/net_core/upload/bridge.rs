@@ -29,7 +29,7 @@ pub struct Start {
     pub main_node: String,
     #[serde(default)]
     pub state: planner::PersistedState,
-    pub resume: Option<protocol::UploadInitData>,
+    pub resume: Option<protocol::StreamInitData>,
 }
 struct Pending {
     reply: oneshot::Sender<Result<Response<Value>, String>>,
@@ -40,8 +40,7 @@ struct State {
     events: Mutex<VecDeque<Value>>,
     pending: Mutex<HashMap<u64, Pending>>,
     next: AtomicU64,
-    resume_size: Option<u64>,
-    resume: Mutex<Option<protocol::UploadInitData>>,
+    resume: Mutex<Option<protocol::StreamInitData>>,
 }
 impl State {
     fn event(&self, event: Value) {
@@ -132,9 +131,6 @@ impl UploadHost for Host {
     fn for_upload_session(&self) -> Arc<dyn UploadHost> {
         Arc::new(self.clone())
     }
-    fn resume_chunk_size(&self) -> Option<u64> {
-        self.0.resume_size
-    }
     fn probe_share_url<'a>(&'a self, url: &'a str) -> HostFuture<'a, ()> {
         Box::pin(async move {
             let id = self.0.next.fetch_add(1, AtomicOrdering::Relaxed);
@@ -201,8 +197,8 @@ pub fn start(input: Start) -> Result<u64, String> {
         .as_ref()
         .map_err(Clone::clone)?;
     if let Some(ref resume) = input.resume {
-        if resume.chunk_size <= 0 || resume.chunk_size as u64 > (1 << 30) {
-            return Err("invalid resumed chunk size".into());
+        if resume.upload_id.is_empty() || resume.total_size <= 0 {
+            return Err("invalid resumed upload".into());
         }
     }
     let state = Arc::new(State {
@@ -210,16 +206,11 @@ pub fn start(input: Start) -> Result<u64, String> {
         events: Mutex::new(VecDeque::new()),
         pending: Mutex::new(HashMap::new()),
         next: AtomicU64::new(1),
-        resume_size: input.resume.as_ref().map(|r| r.chunk_size as u64),
         resume: Mutex::new(input.resume),
     });
     let host = Client::new(Arc::new(Host(state.clone())));
     let mut options = UploadOptions::new(input.device_id);
-    options.chunk_size = if input.chunk_size.is_some() {
-        state.resume_size.map(|s| s as usize).or(input.chunk_size)
-    } else {
-        None
-    };
+    options.chunk_size = input.chunk_size;
     options.concurrency = input.concurrency;
     options.quick_share = input.quick_share;
     let settings = PlannerSettings {

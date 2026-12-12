@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 访客管理：管理员下发临时账号，指定有效期和可访问的页面。访客只能进被勾选的页面，接口也只放行这些页面用到的。
 import {computed, h, onMounted, ref} from 'vue'
 import {
@@ -308,7 +308,7 @@ const columns: DataTableColumns<GuestRow> = [
 
 .page-group-title {
   font-size: 12px;
-  color: #999;
+  color: var(--color-text-tertiary);
   margin-bottom: 4px;
 }
 </style>

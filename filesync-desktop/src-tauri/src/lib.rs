@@ -46,7 +46,14 @@ pub fn run() {
     // GNOME 会把「点图标」当成「再启动一次」，没有这层保护就会冒出第二个进程。
     // 仅 release：debug 与 release 标识符相同，dev 启用会被已安装的实例吃掉。
     #[cfg(not(debug_assertions))]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        // 右键菜单「用 FileSync 快传」：已运行实例收到新进程转发的 `--quick-share <文件>`，
+        // 直接排队上传，不抢焦点；普通二次启动才把主窗口拉到前面。
+        let paths = app_shell::shell_menu::quick_share_paths_from_args(argv);
+        if !paths.is_empty() {
+            app_shell::quick_paste::quick_share_paths(app, paths);
+            return;
+        }
         app_shell::window::show_main_window(app);
     }));
     builder
@@ -74,6 +81,16 @@ pub fn run() {
         .manage(desktop_update::init())
         .manage(mesh_proxy_commands::MeshProxyState::default())
         .setup(move |app| {
+            // Windows 资源管理器右键菜单：启动时幂等安装/刷新（HKCU，无需管理员）。
+            app_shell::shell_menu::install();
+            // 首启带 `--quick-share <文件>`：隐藏主窗口，只做后台快传。
+            let cli_paths = app_shell::shell_menu::quick_share_paths_from_args(std::env::args());
+            if !cli_paths.is_empty() {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+                app_shell::quick_paste::quick_share_paths(app.handle(), cli_paths);
+            }
             // 启动时 tauri.conf.json 自动建出的主窗口用的是配置里写死的默认位置/大小，
             // 补上一次关闭时缓存的值（没有缓存就保持默认，见 app_shell::window）
             if let Some(w) = app.get_webview_window("main") {

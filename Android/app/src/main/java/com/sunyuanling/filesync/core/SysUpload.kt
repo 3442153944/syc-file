@@ -1,4 +1,4 @@
-package com.sunyuanling.filesync.core
+﻿package com.sunyuanling.filesync.core
 
 import android.util.Log
 import com.sunyuanling.filesync.api.file.ChunkedUploader
@@ -45,7 +45,7 @@ object SysUpload {
             SyncPlanner.loadState()?.let { state ->
                 runCatching { Request.json.parseToJsonElement(state) }.getOrNull()?.let { put("state", it) }
             }
-            put("resume", options.resume?.let { Request.json.encodeToJsonElement(UploadInitData.serializer(), it) } ?: JsonNull)
+            put("resume", options.resume ?: JsonNull)
         }
         val job = nativeStart(input.toString())
         check(job != 0L) { "sys_core 上传任务创建失败" }

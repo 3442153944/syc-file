@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 文本文件在线查看 / 编辑（配置文件、TXT、日志、代码等）。
 //
 // 多人同时编辑：打开时记下文件的版本号；保存时带上它，服务端发现文件在此期间被别人改过就不覆盖，
@@ -246,7 +246,7 @@ function onKeydown(e: KeyboardEvent) {
   flex-direction: column;
   width: 100%;
   height: 100%;
-  background: #fff;
+  background: var(--color-surface);
 }
 .bar {
   display: flex;
@@ -254,7 +254,7 @@ function onKeydown(e: KeyboardEvent) {
   justify-content: space-between;
   gap: 12px;
   padding: 8px 10px;
-  border-bottom: 1px solid #eee;
+  border-bottom: 1px solid var(--color-border);
 }
 .conflict {
   margin: 8px 10px 0;
@@ -278,15 +278,15 @@ function onKeydown(e: KeyboardEvent) {
   tab-size: 4;
   white-space: pre; /* 默认不换行：配置文件、日志逐行看更清楚 */
   overflow: auto;
-  color: #222;
-  background: #fff;
+  color: var(--color-text-primary);
+  background: var(--color-surface);
 }
 .editor.wrap {
   white-space: pre-wrap;
   word-break: break-all;
 }
 .editor[readonly] {
-  background: #fafafa;
+  background: var(--color-surface-secondary);
 }
 .center {
   position: absolute;
@@ -296,12 +296,12 @@ function onKeydown(e: KeyboardEvent) {
   justify-content: center;
 }
 .err {
-  color: #d03050;
+  color: var(--color-error);
   padding: 20px;
   text-align: center;
 }
 .status {
   padding: 4px 12px;
-  border-top: 1px solid #eee;
+  border-top: 1px solid var(--color-border);
 }
 </style>

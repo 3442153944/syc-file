@@ -1,4 +1,4 @@
-/**
+﻿/**
  * net.ts — 前端统一网络出口（节点注册表 + 健康探测 + 灾备切换）
  *
  * 和 Rust 的 net.rs 是同一套模型的两端：
@@ -93,8 +93,8 @@ function builtinNodes(): ServerNode[] {
         {
             id: 'ddns',
             name: '主节点 · ddns',
-            server_url: 'https://ddns.sunyuanling.cn/file',
-            ws_url: 'wss://ddns.sunyuanling.cn/file',
+            server_url: 'https://ddns.sunyuanling.cn:8443/file',
+            ws_url: 'wss://ddns.sunyuanling.cn:8443/file',
             builtin: true,
             parent: null,
         },

@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 文件在线预览：图片（滚轮缩放 / 拖动 / 双击放大）、视频、音频、文本（查看 + 在线编辑，见 TextEditor）。
 // 图片打开时先垫一张缩略图（列表里已缓存，几乎立刻出来），原图加载完再替换；
 // 视频用封面当海报、音频显示专辑封面。←/→ 切换同目录里上一个/下一个可预览的文件。
@@ -236,13 +236,13 @@ const imgStyle = computed(() => ({
   user-select: none;
 }
 .stage.text {
-  background: #fff;
+  background: var(--color-surface);
   align-items: stretch;
   justify-content: stretch;
   user-select: text;
 }
 .stage :deep(.n-empty) {
-  color: #bbb;
+  color: var(--color-text-tertiary);
 }
 .ph,
 .main {

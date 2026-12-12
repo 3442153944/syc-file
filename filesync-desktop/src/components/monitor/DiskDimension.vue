@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 硬盘资源维度：磁盘"占用了多少空间"在概览区的磁盘卡片已经有了（静态快照，
 // 见 System.vue 顶部），这里画的是磁盘"活跃度"——Top-N 进程的读/写字节数总和
 // 随时间变化，数据来自进程采集（disk_read_bytes/disk_write_bytes，见
@@ -6,6 +6,9 @@
 // useMonitor().processes，走已有的监控 WS 推送，不额外轮询）。
 // 简略模式：1 分钟一个点，其余 WS 帧丢弃，最多留 1 天。
 import { ref, computed, onMounted, watch } from 'vue'
+import { getChartTheme, isDark } from '@/styles/theme'
+
+const chartTheme = computed(() => getChartTheme(isDark.value ? 'dark' : 'light'))
 import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
@@ -87,7 +90,7 @@ const option = computed(() => ({
     right: 0,
     itemWidth: 16,
     itemHeight: 2,
-    textStyle: { color: '#52514e', fontSize: 12 },
+    textStyle: { color: chartTheme.value.textColor, fontSize: 12 },
   },
   tooltip: {
     trigger: 'axis',
@@ -96,15 +99,15 @@ const option = computed(() => ({
   },
   xAxis: {
     type: 'time',
-    axisLine: { lineStyle: { color: '#c3c2b7' } },
-    axisLabel: { color: '#898781', fontSize: 11 },
+    axisLine: { lineStyle: { color: chartTheme.value.axisLineColor } },
+    axisLabel: { color: chartTheme.value.textTertiaryColor, fontSize: 11 },
     axisTick: { show: false },
   },
   yAxis: {
     type: 'value',
     min: 0,
-    axisLabel: { formatter: (v: number) => fmtRate(v), color: '#898781', fontSize: 11 },
-    splitLine: { lineStyle: { color: '#e1e0d9' } },
+    axisLabel: { formatter: (v: number) => fmtRate(v), color: chartTheme.value.textTertiaryColor, fontSize: 11 },
+    splitLine: { lineStyle: { color: chartTheme.value.splitLineColor } },
   },
   series: [
     {
@@ -112,18 +115,18 @@ const option = computed(() => ({
       type: 'line',
       data: trend.value.map((p, i) => [p.t * 1000, Math.round(toRate(p.readBytes, i))]),
       showSymbol: false,
-      lineStyle: { width: 2, color: '#2a78d6' },
-      itemStyle: { color: '#2a78d6' },
-      areaStyle: { color: '#2a78d6', opacity: 0.1 },
+      lineStyle: { width: 2, color: chartTheme.value.colors.diskRead },
+      itemStyle: { color: chartTheme.value.colors.diskRead },
+      areaStyle: { color: chartTheme.value.colors.diskRead, opacity: 0.1 },
     },
     {
       name: '写入',
       type: 'line',
       data: trend.value.map((p, i) => [p.t * 1000, Math.round(toRate(p.writeBytes, i))]),
       showSymbol: false,
-      lineStyle: { width: 2, color: '#eb6834' },
-      itemStyle: { color: '#eb6834' },
-      areaStyle: { color: '#eb6834', opacity: 0.1 },
+      lineStyle: { width: 2, color: chartTheme.value.colors.diskWrite },
+      itemStyle: { color: chartTheme.value.colors.diskWrite },
+      areaStyle: { color: chartTheme.value.colors.diskWrite, opacity: 0.1 },
     },
   ],
 }))

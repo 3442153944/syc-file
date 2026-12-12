@@ -1,10 +1,10 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { watch, h, ref, computed } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { storeToRefs } from "pinia"
-import { useCatalogStore } from "./composeables/useCatalogStore"
+import { useCatalogStore } from "./composables/useCatalogStore"
 import { NDataTable, NButton, NSpace, NEmpty, NRadioGroup, NRadioButton, NInputNumber, NSelect, NModal, NCard, NInput, NAlert, NIcon, useMessage, useDialog } from "naive-ui"
-import { Folder } from '@vicons/fa'
+import { Folder, ArrowUp } from '@vicons/fa'
 import type { DataTableColumns } from "naive-ui"
 import type { FileItem } from "@/api/file/fileTypes"
 import { deleteFile, downloadFile, createDirectory, createShareLink } from "@/api/file/fileApi"
@@ -151,7 +151,7 @@ const handleCreateShareLink = (row: FileItem) => {
     content: () =>
       h(NSpace, { vertical: true }, {
         default: () => [
-          h("div", { style: { fontSize: "13px", color: "#666" } }, "选择文件存在时间（到期后自动删除）"),
+          h("div", { style: { fontSize: "13px", color: "var(--color-text-secondary)" } }, "选择文件存在时间（到期后自动删除）"),
           h(NRadioGroup, { value: expirePreset.value, onUpdateValue: (v: number) => { expirePreset.value = v } }, {
             default: () =>
               h(NSpace, null, {
@@ -215,7 +215,7 @@ const handleCreateShareLink = (row: FileItem) => {
                 h("div", { style: { wordBreak: "break-all", fontSize: "13px" } }, url),
                 copied
                   ? null
-                  : h("div", { style: { fontSize: "12px", color: "#e88080" } }, "自动写入剪贴板失败，请手动复制"),
+                  : h("div", { style: { fontSize: "12px", color: "var(--color-error)" } }, "自动写入剪贴板失败，请手动复制"),
               ],
             }),
           positiveText: "复制链接",
@@ -301,7 +301,7 @@ const columns: DataTableColumns<FileItem> = [
       }, [
         // 图片/视频/有封面的音频显示缩略图，其余（含加载失败）仍是图标
         row.is_dir
-          ? h(NIcon, {size: 22, color: '#f0a020'}, {default: () => h(Folder)})
+          ? h(NIcon, {size: 22, color: 'var(--color-warning)'}, {default: () => h(Folder)})
           : h(FileThumb, { path: row.path, name: row.name, size: row.size, boxSize: 32 }, {
               default: () => h(FileTypeIcon, { name: row.name, size: 22 }),
             }),
@@ -344,7 +344,10 @@ const columns: DataTableColumns<FileItem> = [
       <n-space align="center" justify="space-between">
         <n-space align="center">
           <n-button size="small" :disabled="!currentPath || loading || !!directoryError" @click="openCreateFolder">新建文件夹</n-button>
-          <n-button v-if="parentPath" key="go-up" type="primary" ghost size="small" @click="handleGoUp">⬆ 返回上一级</n-button>
+          <n-button v-if="parentPath" key="go-up" type="primary" ghost size="small" @click="handleGoUp">
+            <template #icon><n-icon><ArrowUp/></n-icon></template>
+            返回上一级
+          </n-button>
           <div class="current-path">
             <span class="path-label">当前路径：</span>
             <span class="path-value">{{ currentPath || "请从「文件列表」选择存储空间进入" }}</span>
@@ -404,17 +407,17 @@ const columns: DataTableColumns<FileItem> = [
 <style scoped>
 .catalog-container {
   padding: 16px;
-  background-color: #fff;
+  background-color: var(--color-surface);
   border-radius: 8px;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.05);
   height: 100%;
   display: flex;
   flex-direction: column;
 }
-.toolbar { margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #f0f0f0; }
-.current-path { font-size: 14px; padding: 4px 8px; background-color: #f5f7fa; border-radius: 4px; }
-.path-label { color: #909399; }
-.path-value { color: #303133; font-family: monospace; font-weight: bold; }
+.toolbar { margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--color-border); }
+.current-path { font-size: 14px; padding: 4px 8px; background-color: var(--color-surface-secondary); border-radius: 4px; }
+.path-label { color: var(--color-text-tertiary); }
+.path-value { color: var(--color-text-primary); font-family: monospace; font-weight: bold; }
 .table-wrapper { flex: 1; overflow: hidden; }
-:deep(.n-data-table-tr:hover) { background-color: #f0f7ff !important; }
+:deep(.n-data-table-tr:hover) { background-color: var(--color-primary-soft) !important; }
 </style>

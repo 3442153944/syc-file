@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
-import { NMessageProvider, NDialogProvider, NNotificationProvider } from 'naive-ui'
+import { NConfigProvider, NMessageProvider, NDialogProvider, NNotificationProvider, darkTheme } from 'naive-ui'
+import { isDark, lightThemeOverrides, darkThemeOverrides } from './styles/theme'
 import { ensureVpnDevice, startEmbeddedTunnel, resumeEmbeddedTunnel, meshMaintenanceError } from './api/vpn'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -59,24 +60,29 @@ onMounted(() => {
 </script>
 
 <template>
-  <LogViewer v-if="isLogWindow" />
+  <n-config-provider
+    :theme="isDark ? darkTheme : null"
+    :theme-overrides="isDark ? darkThemeOverrides : lightThemeOverrides"
+  >
+    <LogViewer v-if="isLogWindow" />
 
-  <n-message-provider v-else-if="isQuickPasteWindow">
-    <QuickPaste />
-  </n-message-provider>
+    <n-message-provider v-else-if="isQuickPasteWindow">
+      <QuickPaste />
+    </n-message-provider>
 
-  <n-message-provider v-else>
-    <n-notification-provider>
-      <n-dialog-provider>
-        <div class="main">
-          <GlobalPasteListener />
-          <ServerNotificationListener />
-          <DesktopUpdateListener />
-          <router-view />
-        </div>
-      </n-dialog-provider>
-    </n-notification-provider>
-  </n-message-provider>
+    <n-message-provider v-else>
+      <n-notification-provider>
+        <n-dialog-provider>
+          <div class="main">
+            <GlobalPasteListener />
+            <ServerNotificationListener />
+            <DesktopUpdateListener />
+            <router-view />
+          </div>
+        </n-dialog-provider>
+      </n-notification-provider>
+    </n-message-provider>
+  </n-config-provider>
 </template>
 
 <style scoped>
@@ -88,5 +94,10 @@ onMounted(() => {
 </style>
 
 <style>
-/* 全局样式 */
+/* 全局样式：页面底色/文字跟随主题 Token */
+body {
+  margin: 0;
+  background: var(--color-background);
+  color: var(--color-text-primary);
+}
 </style>

@@ -277,25 +277,13 @@ pub extern "system" fn Java_com_sunyuanling_filesync_core_SyncPlanner_nativePlan
         let p = planner_ref(handle).ok_or(-1)?;
         let id: String = env.get_string(&upload_id).map(|v| v.into()).map_err(|_| -2)?;
         let s: String = env.get_string(&missing_json).map(|v| v.into()).map_err(|_| -2)?;
-        let missing: Vec<u32> = serde_json::from_str(&s).map_err(|_| -3)?;
-        p.resume(&id, &missing);
+        // 协议 v2：缺失列表是字节区间 [[start,end),...]（不再是分片索引）。
+        let ranges: Vec<[u64; 2]> = serde_json::from_str(&s).map_err(|_| -3)?;
+        let ranges: Vec<(u64, u64)> = ranges.into_iter().map(|[s, e]| (s, e)).collect();
+        p.resume(&id, &ranges);
         Ok(0)
     }));
     r.unwrap_or(Err(-1)).unwrap_or(-1)
-}
-
-/// 分片大小（按文件大小定档，platform describe 要用）；0 = 无效句柄。
-#[no_mangle]
-pub extern "system" fn Java_com_sunyuanling_filesync_core_SyncPlanner_nativePlannerChunkSize(
-    _env: JNIEnv,
-    _this: JObject,
-    handle: jlong,
-) -> jlong {
-    catch_unwind(AssertUnwindSafe(|| match planner_ref(handle) {
-        Some(p) => p.planned_chunk_size().unwrap_or(0) as jlong,
-        None => 0,
-    }))
-    .unwrap_or(0)
 }
 
 /// 每节点当前 AIMD 窗口（JSON 的 [["id",window],..]），窗口变化日志用；无效句柄返回 null。

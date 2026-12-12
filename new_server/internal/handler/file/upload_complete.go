@@ -98,6 +98,12 @@ func HandlerFuncUploadComplete(db *gorm.DB, redisClient *redis.Client, engine *s
 			return
 		}
 
+		// 上传协议 v2：没有分片位图/叶子；整文件 blake3 校验，失败时客户端按块修复。
+		if sess.Streaming {
+			completeStreamUpload(c, ctx, db, redisClient, engine, sess, uploadID, deviceID, userID)
+			return
+		}
+
 		// 确保 Rust receiver 在线：进程重启后的首个 complete 从 Redis persisted 位图恢复，
 		// 然后把 pending（乱序/相邻分片）批量定位写落盘。IO 错误可让客户端重试 complete。
 		tEnsure := time.Now()
@@ -192,100 +198,107 @@ func HandlerFuncUploadComplete(db *gorm.DB, redisClient *redis.Client, engine *s
 			return
 		}
 
-		// 原子落盘
-		if !sess.QuickShare && !checkFilePath(c, db, sess.TargetPath) {
-			return
-		}
-		tMove := time.Now()
-		if err := synccore.Move(sess.TempPath, sess.TargetPath); err != nil {
-			logger.Logger.Error("落盘失败", zap.String("upload_id", uploadID), zap.String("dst", sess.TargetPath), zap.Error(err))
-			response.WriteHTTP(c, http.StatusOK, 500, "落盘失败", nil)
-			return
-		}
-		moveDur := time.Since(tMove)
-
-		// 阶段耗时（低并发路径，Info 级别保留，便于对比不同用户/分片大小下的慢点：
-		// flush 是 pending 批量写盘，finalize 正常应 <10ms；若 finalize 数百 ms 说明走了全量回退）
 		logger.Logger.Info("分片上传阶段耗时", zap.String("upload_id", uploadID), zap.String("path", sess.TargetPath),
 			zap.Duration("ensure", ensureDur), zap.Duration("flush", flushDur), zap.Duration("bitmap", bitmapDur),
 			zap.Duration("snapshot", snapshotDur), zap.Duration("decode", decodeDur),
-			zap.Duration("finalize", finalizeDur), zap.Duration("move", moveDur))
+			zap.Duration("finalize", finalizeDur))
+		finishVerifiedUpload(c, db, redisClient, engine, sess, uploadID, deviceID, userID, fileHashHex)
+	}
+}
 
-		// 粘贴快传：文件已落到 quickshare 目标路径，这里不建 file 记录、不交同步引擎，
-		// 直接生成分享记录。响应 data 用 finalizeShareLink 的原值，形状与旧单发快传接口一致。
-		if sess.QuickShare {
-			expireMinutes := quickShareExpireMinutesFor(db, userID)
-			_, respData, serr := finalizeShareLink(db, redisClient, userID, sess.TargetPath, sess.FileName,
-				filepath.Base(sess.TargetPath), "disk", sess.TotalSize, expireMinutes, false, true)
-			if serr != nil {
-				_ = upload_store.Global.Delete(ctx, uploadID)
-				_ = os.Remove(sess.TargetPath)
-				logger.Logger.Error("写入快传分享记录失败", zap.String("upload_id", uploadID), zap.Error(serr))
-				response.WriteHTTP(c, http.StatusOK, 500, "写入分享记录失败", nil)
-				return
-			}
+// finishVerifiedUpload 校验通过后的统一收尾：原子落盘 → 快传/普通两种完成分支 → 写库/派发 → 响应。
+// 分片协议与流式协议共用，避免两套收尾逻辑漂移。
+func finishVerifiedUpload(c *gin.Context, db *gorm.DB, redisClient *redis.Client, engine *sync.Engine,
+	sess *upload_store.Session, uploadID, deviceID string, userID uint, fileHashHex string) {
+	ctx := context.Background()
 
-			resultJSON, encodeErr := json.Marshal(respData)
-			if encodeErr != nil {
-				response.WriteHTTP(c, http.StatusOK, 500, "序列化完成结果失败", nil)
-				return
-			}
-			if err := upload_store.Global.Complete(ctx, uploadID, string(resultJSON), time.Duration(expireMinutes)*time.Minute); err != nil {
-				logger.Logger.Error("保存快传完成结果失败", zap.String("upload_id", uploadID), zap.Error(err))
-				response.WriteHTTP(c, http.StatusOK, 500, "保存完成结果失败", nil)
-				return
-			}
-			logger.Logger.Info("快传分片上传完成", zap.Uint("user_id", userID), zap.String("path", sess.TargetPath),
-				zap.Int64("size", sess.TotalSize))
-			response.WriteHTTP(c, http.StatusOK, 200, "ok", respData)
+	// 原子落盘
+	if !sess.QuickShare && !checkFilePath(c, db, sess.TargetPath) {
+		return
+	}
+	tMove := time.Now()
+	if err := synccore.Move(sess.TempPath, sess.TargetPath); err != nil {
+		logger.Logger.Error("落盘失败", zap.String("upload_id", uploadID), zap.String("dst", sess.TargetPath), zap.Error(err))
+		response.WriteHTTP(c, http.StatusOK, 500, "落盘失败", nil)
+		return
+	}
+	logger.Logger.Info("上传完成落盘", zap.String("upload_id", uploadID), zap.String("path", sess.TargetPath),
+		zap.Int64("size", sess.TotalSize), zap.Duration("move", time.Since(tMove)))
+
+	// 粘贴快传：文件已落到 quickshare 目标路径，这里不建 file 记录、不交同步引擎，
+	// 直接生成分享记录。响应 data 用 finalizeShareLink 的原值，形状与旧单发快传接口一致。
+	if sess.QuickShare {
+		expireMinutes := quickShareExpireMinutesFor(db, userID)
+		_, respData, serr := finalizeShareLink(db, redisClient, userID, sess.TargetPath, sess.FileName,
+			filepath.Base(sess.TargetPath), "disk", sess.TotalSize, expireMinutes, false, true)
+		if serr != nil {
+			_ = upload_store.Global.Delete(ctx, uploadID)
+			_ = os.Remove(sess.TargetPath)
+			logger.Logger.Error("写入快传分享记录失败", zap.String("upload_id", uploadID), zap.Error(serr))
+			response.WriteHTTP(c, http.StatusOK, 500, "写入分享记录失败", nil)
 			return
 		}
 
-		// 写 file 表：目标在同步文件夹内 → 交给 sync 引擎（维护 trunk + 向其它设备派发拉取）；
-		// 否则按普通存储 upsert。二者只能其一，避免重复写 File 行。
-		var fileID uint64
-		var handled bool
-		if engine != nil {
-			var herr error
-			handled, herr = engine.HandleUploadComplete(userID, deviceID, sess.TargetPath, sess.FileName, sess.TotalSize, fileHashHex)
-			if herr != nil {
-				logger.Logger.Warn("同步派发失败", zap.String("path", sess.TargetPath), zap.Error(herr))
-			}
-			if handled {
-				fileID = lookupFileID(db, userID, sess.TargetPath)
-			}
+		resultJSON, encodeErr := json.Marshal(respData)
+		if encodeErr != nil {
+			response.WriteHTTP(c, http.StatusOK, 500, "序列化完成结果失败", nil)
+			return
 		}
-		if !handled {
-			mirrorToTrunk(engine, userID, sess.TargetPath, sess.FileName, sess.TotalSize, fileHashHex)
-			id, ferr := upsertFileRecord(db, userID, sess.TargetPath, sess.FileName, sess.TotalSize, fileHashHex)
-			if ferr != nil {
-				logger.Logger.Error("写入文件记录失败", zap.String("path", sess.TargetPath), zap.Error(ferr))
-			}
-			fileID = id
+		if err := upload_store.Global.Complete(ctx, uploadID, string(resultJSON), time.Duration(expireMinutes)*time.Minute); err != nil {
+			logger.Logger.Error("保存快传完成结果失败", zap.String("upload_id", uploadID), zap.Error(err))
+			response.WriteHTTP(c, http.StatusOK, 500, "保存完成结果失败", nil)
+			return
 		}
-		if sess.HistoryID > 0 {
-			now := time.Now()
-			db.Model(&model.UploadHistory{}).Where("id = ?", sess.HistoryID).Updates(map[string]interface{}{
-				"upload_status": "completed",
-				"progress":      100,
-				"completed_at":  &now,
-			})
+		logger.Logger.Info("快传上传完成", zap.Uint("user_id", userID), zap.String("path", sess.TargetPath),
+			zap.Int64("size", sess.TotalSize))
+		response.WriteHTTP(c, http.StatusOK, 200, "ok", respData)
+		return
+	}
+
+	// 写 file 表：目标在同步文件夹内 → 交给 sync 引擎（维护 trunk + 向其它设备派发拉取）；
+	// 否则按普通存储 upsert。二者只能其一，避免重复写 File 行。
+	var fileID uint64
+	var handled bool
+	if engine != nil {
+		var herr error
+		handled, herr = engine.HandleUploadComplete(userID, deviceID, sess.TargetPath, sess.FileName, sess.TotalSize, fileHashHex)
+		if herr != nil {
+			logger.Logger.Warn("同步派发失败", zap.String("path", sess.TargetPath), zap.Error(herr))
 		}
-
-		// 清理会话（临时文件已随 Move 消失）
-		_ = upload_store.Global.Delete(ctx, uploadID)
-
-		// 图片异步生成缩略图：用户在列表里看到这个文件时通常已经有了（非图片/未启用时无操作）
-		thumb.Enqueue(sess.TargetPath)
-
-		logger.Logger.Info("分片上传完成", zap.Uint("user_id", userID), zap.String("path", sess.TargetPath),
-			zap.Int64("size", sess.TotalSize), zap.Uint64("file_id", fileID), zap.Bool("synced", handled))
-
-		response.WriteHTTP(c, http.StatusOK, 200, "上传成功", gin.H{
-			"file_id": fileID, "file_name": sess.FileName, "storage_path": sess.TargetPath,
-			"file_size": sess.TotalSize, "file_hash": fileHashHex, "synced": handled,
+		if handled {
+			fileID = lookupFileID(db, userID, sess.TargetPath)
+		}
+	}
+	if !handled {
+		mirrorToTrunk(engine, userID, sess.TargetPath, sess.FileName, sess.TotalSize, fileHashHex)
+		id, ferr := upsertFileRecord(db, userID, sess.TargetPath, sess.FileName, sess.TotalSize, fileHashHex)
+		if ferr != nil {
+			logger.Logger.Error("写入文件记录失败", zap.String("path", sess.TargetPath), zap.Error(ferr))
+		}
+		fileID = id
+	}
+	if sess.HistoryID > 0 {
+		now := time.Now()
+		db.Model(&model.UploadHistory{}).Where("id = ?", sess.HistoryID).Updates(map[string]interface{}{
+			"upload_status": "completed",
+			"progress":      100,
+			"completed_at":  &now,
 		})
 	}
+
+	// 清理会话（临时文件已随 Move 消失）
+	_ = upload_store.Global.Delete(ctx, uploadID)
+
+	// 图片异步生成缩略图：用户在列表里看到这个文件时通常已经有了（非图片/未启用时无操作）
+	thumb.Enqueue(sess.TargetPath)
+
+	logger.Logger.Info("上传完成", zap.Uint("user_id", userID), zap.String("path", sess.TargetPath),
+		zap.Int64("size", sess.TotalSize), zap.Uint64("file_id", fileID), zap.Bool("synced", handled))
+
+	response.WriteHTTP(c, http.StatusOK, 200, "上传成功", gin.H{
+		"file_id": fileID, "file_name": sess.FileName, "storage_path": sess.TargetPath,
+		"file_size": sess.TotalSize, "file_hash": fileHashHex, "synced": handled,
+	})
 }
 
 // mirrorToTrunk 文件没落在 trunk 前缀下时，看它是不是服务端机器上某同步文件夹的本地镜像目录：

@@ -176,6 +176,35 @@ pub fn control_quick_share(id: String, action: String) -> Result<(), String> {
     Ok(())
 }
 
+/// 右键菜单/命令行入口：把这些文件直接排进快传队列（与拖拽/粘贴同一条上传路径）。
+/// 冷启动时 Rust 侧还没有 token（前端从 localStorage 恢复登录态后才同步过来），
+/// 先等最多 15s；token 仍为空也照常尝试，失败会落到传输列表里报 401。
+pub fn quick_share_paths(app: &tauri::AppHandle, paths: Vec<std::path::PathBuf>) -> usize {
+    use tauri::Manager;
+    let config = app.state::<crate::config::SharedSyncConfig>().inner().clone();
+    let app = app.clone();
+    let queued = paths.len();
+    tauri::async_runtime::spawn(async move {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            if !config.read().token.is_empty() || std::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        for path in paths {
+            if !path.is_file() {
+                continue;
+            }
+            match start_quick_share(path, false, app.clone(), config.clone()) {
+                Ok(_) => {}
+                Err(e) => eprintln!("[quick-share] 右键快传失败: {e}"),
+            }
+        }
+    });
+    queued
+}
+
 fn start_quick_share(
     file: std::path::PathBuf, temporary: bool, app: tauri::AppHandle, config: SharedSyncConfig,
 ) -> Result<String, String> {

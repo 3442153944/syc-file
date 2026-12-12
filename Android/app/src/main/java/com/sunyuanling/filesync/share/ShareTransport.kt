@@ -83,19 +83,22 @@ class ShareTransport(val base: String, private val token: String, private val de
     suspend fun upload(task: ShareTask, session: suspend (String) -> Unit, progress: (Long) -> Unit): ShareLink {
         val file = File(task.path)
         require(file.isFile && file.length() == task.size && task.size > 0) { "暂存文件不存在、为空或大小已改变" }
-        var resume: com.sunyuanling.filesync.api.file.UploadInitData? = null
+        var resume: JsonElement? = null
         if (task.uploadId.isNotBlank()) {
             try {
                 return verified(Request.json.decodeFromJsonElement(completeData(task.uploadId)))
             } catch (e: ShareApiException) {
                 if (e.code != 404 && e.code != 400) throw e
                 if (e.code == 400) {
+                    // v2 流式会话：status 返回 received_bytes + 缺失字节区间，resume 直接回填 init 形状。
                     val status = getStatus(task.uploadId).jsonObject
-                    resume = com.sunyuanling.filesync.api.file.UploadInitData(
-                        uploadId = task.uploadId,
-                        chunkSize = status.getValue("chunk_size").jsonPrimitive.long,
-                        chunkCount = status.getValue("chunk_count").jsonPrimitive.int,
-                        missing = status.getValue("missing").jsonArray.map { it.jsonPrimitive.int })
+                    resume = buildJsonObject {
+                        put("upload_id", task.uploadId)
+                        put("streaming", true)
+                        put("total_size", task.size)
+                        put("received_bytes", status["received_bytes"]?.jsonPrimitive?.long ?: 0L)
+                        put("missing", status["missing"] ?: JsonArray(emptyList()))
+                    }
                 }
             }
         }

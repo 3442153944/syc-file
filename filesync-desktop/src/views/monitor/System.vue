@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 系统监控：CPU / 内存 / 主机 / 磁盘。数据经 WS 实时推送（见 useMonitor）。
 import { computed } from 'vue'
 import {
@@ -20,9 +20,9 @@ const host = computed(() => system.value?.host)
 const disks = computed(() => system.value?.disks ?? [])
 
 function usageColor(p: number): string {
-  if (p >= 90) return '#e53935'
-  if (p >= 70) return '#fb8c00'
-  return '#409eff'
+  if (p >= 90) return 'var(--color-error)'
+  if (p >= 70) return 'var(--color-warning)'
+  return 'var(--color-primary)'
 }
 </script>
 
@@ -162,7 +162,7 @@ function usageColor(p: number): string {
   height: 40px;
   display: flex;
   align-items: flex-end;
-  background: rgba(128, 128, 128, 0.12);
+  background: var(--color-progress-track);
   border-radius: 2px;
   overflow: hidden;
 }

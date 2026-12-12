@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 粘贴快传设置：全局唤起快捷键（录制，不手打）+ 默认分享有效期 + 配额展示
 import {ref, onMounted, onBeforeUnmount} from 'vue'
 import {useRouter} from 'vue-router'
@@ -172,7 +172,7 @@ async function handleSave() {
 .hint {
   margin-top: 12px;
   font-size: 12px;
-  color: #909399;
+  color: var(--color-text-tertiary);
   line-height: 1.6;
 }
 </style>

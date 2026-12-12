@@ -1,5 +1,4 @@
-//! Host boundary: credentials, HTTP cancellation, logs and persistence stay with the host.
-use super::protocol::UploadChunkData;
+﻿//! Host boundary: credentials, HTTP cancellation, logs and persistence stay with the host.
 use crate::net_core::upload_planner as planner;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
@@ -42,9 +41,6 @@ pub trait UploadHost: Send + Sync + 'static {
     /// Return an isolated upload session preserving credentials but surviving UI node switches.
     fn for_upload_session(&self) -> Arc<dyn UploadHost>;
     fn probe_share_url<'a>(&'a self, url: &'a str) -> HostFuture<'a, ()>;
-    fn resume_chunk_size(&self) -> Option<u64> {
-        None
-    }
     fn is_cancelled_error(&self, _error: &str) -> bool {
         false
     }
@@ -151,22 +147,18 @@ impl Client {
         })
         .await
     }
-    pub(super) async fn upload_chunk(
+    pub(super) async fn upload_range(
         &self,
         url: Option<&str>,
         upload_id: &str,
-        index: i32,
+        offset: u64,
         data: Vec<u8>,
         timeout: Option<Duration>,
-        attempt_id: &str,
-    ) -> Result<Response<UploadChunkData>, String> {
-        let mut query = vec![
+    ) -> Result<Response<super::protocol::StreamChunkData>, String> {
+        let query = vec![
             ("upload_id".into(), upload_id.into()),
-            ("index".into(), index.to_string()),
+            ("offset".into(), offset.to_string()),
         ];
-        if !attempt_id.is_empty() {
-            query.push(("attempt_id".into(), attempt_id.into()));
-        }
         self.send(UploadRequest {
             node_url: url.map(str::to_owned),
             path: "/file/upload/chunk".into(),

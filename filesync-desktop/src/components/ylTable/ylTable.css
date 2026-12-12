@@ -1,0 +1,692 @@
+﻿/* ============================================================
+   ylTable.css —— 组件库样式移植：iView(view-design) → naive-ui
+   ------------------------------------------------------------
+   适用组件：YlTable.vue / YlSubTable.vue / YlTableCell.vue /
+             YlTableHeaderCell.vue
+             （四者均以 <style scoped src="./ylTable.css"> 引入本文件）
+   移植日期：2026-12-12
+
+   一、本地类前缀
+   本地类统一使用 yl-table- 前缀，与上述 .vue 模板里的 class 一一对应；
+   模板里仍叫 mt- 的本地类（固定列 / 吸顶阴影、内联开关、操作按钮组、
+   价格、展开图标、内联表单项）保持原名不变，不动模板之外的其它文件。
+
+   二、.ivu-* → naive-ui 逐条对照（编号 = 本文件章节号）
+   1) 章节 2   :deep(.ivu-checkbox-wrapper) { margin: 0 !important }
+            → .yl-table-cell :deep(.n-checkbox) { margin: 0 !important }
+      iView 的复选框外层包裹是 .ivu-checkbox-wrapper（label）；naive-ui 的
+      NCheckbox 根节点就是 .n-checkbox（文字在 .n-checkbox__label 里），壳层只剩
+      一层，所以 margin 归零这条原样保留在根节点上。
+
+   2) 章节 4   .mt-table-cell :deep(.ivu-tooltip-rel) { display:block; width:100% }
+      章节 12  .mt-table-cell :deep(.ivu-tooltip)     { display:block; width:100%;
+                                                        overflow:hidden }
+            → .yl-table-cell .yl-table-cell-nowrap（两条合并，见该处注释）
+      iView 的 Tooltip 会渲染 .ivu-tooltip > .ivu-tooltip-rel 两层包裹；naive-ui 的
+      Tooltip 走 vueuc VTarget，直接克隆触发元素、不生成任何包裹节点（.n-tooltip 是
+      teleport 到 body 的浮层本体，不能拿来做布局）。所以原先加在包裹层上的
+      「块级 / 撑满宽度 / 溢出裁剪」改挂到触发元素本身，即单元格里的 nowrap 元素。
+
+   3) 章节 4   .mt-table-cell-header :deep(.ivu-tooltip)、:deep(.ivu-tooltip-rel)
+              { display: flex; align-items: center; height: 100% }
+            → .yl-table-cell-header .yl-table-header-label { height: 100% }
+      同上，包裹层在 naive-ui 里不存在，表头触发元素直接挂在 .yl-table-header-label
+      下面；flex + 垂直居中已由该本地类自带的 inline-flex / align-items 提供，
+      这里只需补 height: 100%，把「撑满表头高度才能垂直居中」这一条保住。
+
+   4) 章节 9   .mt-inline-edit-item :deep(.ivu-form-item-content) { margin-left: 0 }
+            → .mt-inline-edit-item :deep(.n-form-item-blank) { margin-left: 0 }
+      iView 内容区是 .ivu-form-item-content（靠 margin-left 让开 label 宽度）；
+      naive-ui 表单项改成 grid 布局，内容区是 .n-form-item-blank(grid-area: blank)，
+      本身不再有 label 偏移，margin-left: 0 作为对位兜底保留。
+
+   5) 章节 9   .mt-inline-edit-item :deep(.ivu-form-item-error-tip)
+              { position:absolute; top:100%; left:0; ... }
+            → .mt-inline-edit-item :deep(.n-form-item-feedback-wrapper) { 同值 }
+      iView 的错误提示是绝对定位、不占布局（不撑高行）；naive-ui 的提示放在
+      .n-form-item-feedback-wrapper 里，属于 grid 的 feedback 行、默认会撑高表单项。
+      为不改行高，这里仍把它绝对定位到控件下方，同时在 .mt-inline-edit-item 上补
+      position: relative 作定位基准 —— 因为 iView 的 .ivu-form-item 自带
+      position: relative，而 naive-ui 的 .n-form-item 是 static。
+
+   6) 章节 9   .mt-table-form-hide-error-tip :deep(.ivu-form-item-error-tip)
+              { display: none }
+            → .yl-table-form-hide-error-tip :deep(.n-form-item-feedback-wrapper)
+              { display: none }
+
+   三、约束
+   - 本文件不 @import、不引用任何 naive-ui / view-design 样式表；
+     只把 naive-ui 的类名当选择器挂载点用，样式全部由本文件提供。
+   - 尺寸类声明（padding / height / width / font-size / gap / z-index 等）
+     逐字保留，未改动布局尺寸。
+   ============================================================ */
+
+/* ============================================================
+   1. 外层布局
+   ============================================================ */
+.yl-table {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.yl-table-loading {
+  z-index: 30;
+}
+
+.yl-table-form {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.yl-table-content {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+}
+.yl-table-empty-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.yl-table-empty-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--color-text-tertiary);
+  font-size: 14px;
+}
+
+.yl-table-wrapper {
+  min-width: 0;
+  max-width: 100%;
+  overflow: auto;
+  height: 100%;
+  /* 原生容器继续处理滚动，滚动条由上层覆盖绘制，不占布局空间。 */
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+  border: 1px solid var(--color-border);
+  outline: 1px solid var(--color-border);
+  box-sizing: border-box;
+}
+.yl-table-wrapper::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+/* 虚拟行高变化由 useVirtualRows 补偿，避免浏览器再次锚定导致滚动位置回拉。 */
+.yl-table-wrapper-virtual {
+  overflow-anchor: none;
+}
+.yl-table-scrollbar-layer {
+  position: absolute;
+  pointer-events: none;
+  z-index: 10;
+}
+.yl-table-scrollbar {
+  position: absolute;
+  pointer-events: auto;
+  border-radius: 4px;
+  touch-action: none;
+  user-select: none;
+}
+.yl-table-scrollbar-x {
+  left: 2px;
+  bottom: 2px;
+  height: 8px;
+}
+.yl-table-scrollbar-y {
+  top: 2px;
+  right: 2px;
+  width: 8px;
+}
+.yl-table-scrollbar-thumb {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  cursor: pointer;
+}
+.yl-table-scrollbar-thumb::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--color-text-tertiary) 4%, transparent);
+  pointer-events: none;
+  transition: background-color 180ms ease, transform 180ms ease;
+}
+.yl-table-scrollbar-x .yl-table-scrollbar-thumb::before {
+  transform: scaleY(0.375);
+}
+.yl-table-scrollbar-y .yl-table-scrollbar-thumb::before {
+  transform: scaleX(0.375);
+}
+.yl-table-content:hover .yl-table-scrollbar-thumb::before {
+  background: color-mix(in srgb, var(--color-text-tertiary) 35%, transparent);
+}
+.yl-table-scrollbar:hover .yl-table-scrollbar-thumb::before,
+.yl-table-content .yl-table-scrollbar-dragging .yl-table-scrollbar-thumb::before {
+  background: color-mix(in srgb, var(--color-text-tertiary) 65%, transparent);
+  transform: scale(1);
+}
+
+/* ============================================================
+   2. 分页（穿透 naive-ui）
+   ============================================================ */
+.yl-table-pagination {
+  flex-shrink: 0;
+  height: 40px;
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.yl-table-pagination__sizer {
+  width: 76px;
+  flex-shrink: 0;
+}
+
+/* 选择列(表头/单元格里的复选框)归零外边距：iView 的外壳 .ivu-checkbox-wrapper
+   → naive-ui 的复选框根节点 .n-checkbox（原包裹层在 naive-ui 只剩这一层）。
+   这两个 class 由 naive-ui 生成、不带本组件的 scoped 标记，故用 :deep 穿透 */
+.yl-table-cell :deep(.n-checkbox) {
+  margin: 0 !important;
+}
+
+/* ============================================================
+   3. 表格基础
+   ============================================================ */
+.yl-table-inner {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
+}
+
+.yl-table-inner th,
+.yl-table-inner td {
+  box-sizing: border-box;
+  text-align: left;
+  vertical-align: middle;
+  word-wrap: break-word;
+}
+
+.yl-table-inner-border th,
+.yl-table-inner-border td {
+  border-bottom: 1px solid var(--color-border);
+  border-right: 1px solid var(--color-border);
+}
+
+/* ============================================================
+   4. 单元格内容
+   ============================================================ */
+.yl-table-cell {
+  padding: 8px 18px;
+  overflow: hidden;
+  white-space: normal;
+  word-break: break-all;
+  box-sizing: border-box;
+}
+
+/* naive-ui 的 Tooltip 不生成包裹层（vueuc VTarget 直接克隆触发元素、无额外 DOM），
+   所以 iView 时代那两条穿透包裹层的规则—— .ivu-tooltip-rel 的
+   display:block; width:100% 和 .ivu-tooltip 的 display:block; width:100%;
+   overflow:hidden —— 合并落到触发元素本身，即单元格里带 nowrap 的本地类。
+   （.n-tooltip 是 teleport 到 body 的浮层本体，不能拿来做布局，故不选它。）
+   顺序说明：现在这条只作用于单元格内层元素，不再改表头容器，
+   所以不必再像 iView 时代那样抢在 .yl-table-cell-header 之前定义 */
+.yl-table-cell .yl-table-cell-nowrap {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+}
+
+.yl-table-cell-header {
+  display: flex;
+  align-items: center;
+  /* 表头一律不换行（2026-11-17 用户多次反馈表头折行）：
+     .yl-table-cell 的 white-space:normal 会作用于表头内层，压过 th 层的 nowrap，
+     这里在表头单元格层显式锁 nowrap；超宽表头由表头 tooltip 兜底展示全文 */
+  white-space: nowrap;
+}
+
+/* iView 里加在 .ivu-tooltip / .ivu-tooltip-rel 包裹层上的
+   display:flex; align-items:center; height:100% 用来让表头文字跟随外层 flex 垂直居中；
+   naive-ui 没有这两层包裹，触发器直接是 .yl-table-header-label 的子元素，
+   flex + 垂直居中已由该本地类自带的 inline-flex / align-items 承担，
+   这里只补 height:100%，保住「撑满表头高度」这一条 */
+.yl-table-cell-header .yl-table-header-label {
+  height: 100%;
+}
+
+.yl-table-cell-header-center {
+  justify-content: center;
+  text-align: center;
+}
+
+.yl-table-cell-header-left {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.yl-table-cell-header-right {
+  justify-content: flex-end;
+  text-align: right;
+}
+
+/* 序号列（type: index）默认列宽只有 60px，而 .yl-table-cell 左右各 18px 内边距，
+   内容区只剩 24px，装不下 28px 的「序号」→ 被 ellipsis 截成「序..」。
+   这里只收窄序号列表头的内边距，不改列宽，不影响其他列对齐。 */
+.yl-table-th-index .yl-table-cell {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.yl-table-cell-text-overflow {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.yl-table-inner .yl-table-column-left {
+  text-align: left;
+}
+
+.yl-table-inner .yl-table-column-center {
+  text-align: center;
+}
+
+.yl-table-inner .yl-table-column-right {
+  text-align: right;
+}
+
+.yl-table-required-star {
+  color: var(--color-error);
+  margin-right: 4px;
+}
+
+/* ---------- 列排序 ---------- */
+.yl-table-header-label {
+  display: inline-flex;
+  align-items: center;
+}
+
+.yl-table-header-sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.yl-table-header-sortable:hover {
+  color: var(--color-primary);
+}
+
+.yl-table-sort-carets {
+  display: inline-flex;
+  flex-direction: column;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+
+.yl-table-sort-caret {
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+}
+
+.yl-table-sort-caret-up {
+  border-bottom: 5px solid var(--color-border-strong);
+  margin-bottom: 2px;
+}
+
+.yl-table-sort-caret-down {
+  border-top: 5px solid var(--color-border-strong);
+}
+
+.yl-table-sort-caret-up.yl-table-sort-caret-active {
+  border-bottom-color: var(--color-primary);
+}
+
+.yl-table-sort-caret-down.yl-table-sort-caret-active {
+  border-top-color: var(--color-primary);
+}
+
+/* ---------- 列宽拖拽手柄 ---------- */
+.yl-table-resize-handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 12;
+  user-select: none;
+}
+
+.yl-table-resize-handle:hover {
+  background-color: rgba(0, 0, 0, 0.12);
+}
+
+/* ============================================================
+   5. 背景层级:默认 → 斑马纹 → 高亮 → hover
+   全部单类选择器,源码顺序决定优先级,无 !important
+   ============================================================ */
+.yl-table-td {
+  background-color: var(--color-surface);
+  transition: background-color 0.2s ease-in-out;
+}
+
+.yl-table-row-striped > .yl-table-td {
+  background-color: var(--color-surface-secondary);
+}
+
+.yl-table-row-highlight > .yl-table-td {
+  background-color: color-mix(in srgb, var(--color-primary) 10%, transparent);
+}
+
+/* ============================================================
+   虚拟滚动
+   ============================================================ */
+/* 滚动期间(由 useVirtualRows 挂上，停止 100ms 后摘掉)把过渡动画整个关掉。
+   斑马纹/悬停背景带 transition: background-color 0.2s，虚拟滚动下行不停装卸，
+   每一行进场都要跑一遍这个过渡，等于每帧都在重绘一片背景色。
+   滚动时这点渐变本来也看不到，停下来就恢复 */
+.yl-table-scrolling * {
+  transition: none !important;
+  animation: none !important;
+}
+
+
+
+/* 窗口上下方那些没渲染的行，用一个空行把它们占的高度撑出来，
+   保证滚动条长度、滚动位置和不开虚拟滚动时一致。
+   去掉内边距和边框，纯粹是个撑高度的空壳 */
+.yl-table-virtual-spacer-td {
+  padding: 0;
+  border: 0 !important;
+}
+
+.yl-table-row:hover > .yl-table-td {
+  background-color: color-mix(in srgb, var(--color-primary) 6%, transparent);
+}
+
+/* 固定列(左右 sticky)必须是不透明背景：行 hover / 高亮用的是半透明 rgba，
+   横向滚动时固定列底下的其它列文字会透出来，看起来像操作列半透明/全透明。
+   这里把固定列在斑马纹/高亮/hover 三种状态下单独盖成同色不透明版本，
+   色值 = 对应 rgba 叠在白色卡片底(var(--color-surface))上的混合结果，观感与普通列一致 */
+.yl-table-row-striped > .yl-table-td.mt-sticky-left,
+.yl-table-row-striped > .yl-table-td.mt-sticky-right {
+  background-color: var(--color-surface-secondary);
+}
+
+.yl-table-row-highlight > .yl-table-td.mt-sticky-left,
+.yl-table-row-highlight > .yl-table-td.mt-sticky-right {
+  background-color: var(--color-primary-soft);
+}
+
+.yl-table-row:hover > .yl-table-td.mt-sticky-left,
+.yl-table-row:hover > .yl-table-td.mt-sticky-right {
+  background-color: var(--color-primary-soft);
+}
+
+/* ============================================================
+   6. 表头吸顶
+   ============================================================ */
+.yl-table-th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  height: 40px;
+  white-space: nowrap;
+  background-color: var(--color-surface-secondary);
+}
+
+/* ============================================================
+   7. 固定列
+   ============================================================ */
+.mt-sticky-left,
+.mt-sticky-right {
+  position: sticky;
+  z-index: 2;
+}
+
+.yl-table-th.mt-sticky-left,
+.yl-table-th.mt-sticky-right {
+  z-index: 11;
+}
+
+.mt-sticky-shadow-left {
+  box-shadow: 2px 0 6px -2px rgba(0, 0, 0, 0.12);
+  clip-path: inset(0 -10px 0 0);
+}
+
+.mt-sticky-shadow-right {
+  box-shadow: -2px 0 6px -2px rgba(0, 0, 0, 0.12);
+  clip-path: inset(0 0 0 -10px);
+}
+
+/* ============================================================
+   8. 空状态
+   ============================================================ */
+.yl-table-empty {
+  text-align: center;
+  padding: 32px 0;
+  color: var(--color-text-tertiary);
+  font-size: 14px;
+  background-color: var(--color-surface);
+}
+
+/* 空数据时的保底高度：弹框 TabPane 这类容器不给高度时 .yl-table{height:100%} 落空，
+   content 会塌到只剩表头，absolute 空状态被 overflow:hidden 裁掉看不见。
+   仅空数据生效，有数据仍按内容自适应，不留空白 */
+.yl-table-content-empty {
+  min-height: 160px;
+}
+/* 表头 .yl-table-th 是 sticky + z-index:10，会盖住 z-index:1 的空状态图标，
+   空状态从表头下沿(40px)开始居中，160-40=120 刚好容纳 svg80+gap12+文字20 */
+.yl-table-content-empty .yl-table-empty-overlay {
+  top: 40px;
+}
+
+/* ============================================================
+   9. 内联表单（穿透 naive-ui）
+   ============================================================ */
+/* iView 的内容区 .ivu-form-item-content 靠 margin-left 让开 label 宽度；
+   naive-ui 表单项是 grid 布局，内容区为 .n-form-item-blank（grid-area: blank），
+   本身不再有 label 偏移，这条作为对位兜底保留 */
+.mt-inline-edit-item :deep(.n-form-item-blank) {
+  margin-left: 0;
+}
+
+.mt-inline-edit-item {
+  margin-bottom: 0;
+  /* iView 的 .ivu-form-item 自带 position:relative，错误提示靠它做定位基准；
+     naive-ui 的 .n-form-item 是 grid 容器、默认 static，这里补上，
+     否则下面绝对定位的错误提示会以 .yl-table-content 为基准跑到整表底部 */
+  position: relative;
+}
+
+/* iView 的 .ivu-form-item-error-tip 绝对定位、不占布局；
+   naive-ui 的提示在 .n-form-item-feedback-wrapper（grid feedback 行）里会撑高表单项，
+   所以整体保留绝对定位的写法和全部尺寸，让内联编辑单元格高度不变 */
+.mt-inline-edit-item :deep(.n-form-item-feedback-wrapper) {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  line-height: 1;
+  padding-top: 2px;
+  font-size: 12px;
+  z-index: 10;
+}
+
+.yl-table-form-hide-error-tip :deep(.n-form-item-feedback-wrapper) {
+  display: none;
+}
+
+/* ============================================================
+   10. 价格 & 操作按钮
+   ============================================================ */
+.mt-price {
+  color: var(--color-error);
+  font-weight: bold;
+}
+
+/* ============================================================
+   11. 展开行
+   ============================================================ */
+.mt-expand-icon {
+  cursor: pointer;
+  font-size: 14px;
+  transition: color 0.2s;
+}
+
+.mt-expand-icon:hover {
+  color: var(--color-primary);
+}
+
+.yl-table-expand-td {
+  padding: 0;
+  background-color: var(--color-surface);
+}
+
+.yl-table-expand-td-highlight {
+  background-color: color-mix(in srgb, var(--color-primary) 10%, transparent);
+}
+
+/* 展开高亮时,子表内部 cell 跟着变蓝 */
+.yl-table-expand-td-highlight :deep(.yl-table-td) {
+  background-color: color-mix(in srgb, var(--color-primary) 10%, transparent);
+}
+
+.yl-table-expand-td-highlight :deep(.yl-table-th) {
+  background-color: color-mix(in srgb, var(--color-primary) 10%, transparent);
+}
+
+.yl-table-expand-content {
+  /* padding: 12px 24px 12px 48px; */
+  overflow: visible;
+}
+
+.yl-table-expand-title {
+  font-weight: 600;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+/* ============================================================
+   12. 合计行
+   ============================================================ */
+.yl-table-tfoot {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+}
+
+.yl-table-summary-td {
+  background-color: var(--color-surface-secondary);
+  font-weight: bold;
+}
+
+.yl-table-summary-td.mt-sticky-left,
+.yl-table-summary-td.mt-sticky-right {
+  z-index: 6;
+}
+.yl-table-cell-custom-nowrap > :deep(*) {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yl-table-cell-nowrap {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  width: 100%;
+  cursor: default;
+}
+
+/* 触发元素的块级化/撑满宽度已并入第 4 节的 .yl-table-cell .yl-table-cell-nowrap
+   （naive-ui 的 Tooltip 没有 .ivu-tooltip 外层可挂，见文件头对照 2） */
+.mt-switch {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  height: 22px;
+  cursor: pointer;
+}
+
+.mt-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+
+.mt-switch-slider {
+  position: absolute;
+  inset: 0;
+  background-color: var(--color-border-strong);
+  border-radius: 22px;
+  transition: background-color 0.2s;
+}
+
+.mt-switch-slider::before {
+  content: '';
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  left: 2px;
+  top: 2px;
+  background-color: var(--color-surface);
+  border-radius: 50%;
+  transition: transform 0.2s;
+}
+
+.mt-switch input:checked + .mt-switch-slider {
+  background-color: var(--color-primary);
+}
+
+.mt-switch input:checked + .mt-switch-slider::before {
+  transform: translateX(22px);
+}
+.mt-action-group{
+  display: flex;
+  gap:5px;
+  /* 操作按钮优先一行排开，宽度不足由 MtTableActions 收进更多操作。
+     子项 flex-shrink:0 防止按钮被压扁；必须直显的按钮也放不下时由组件允许换行。 */
+  flex-wrap: nowrap;
+}
+.mt-action-group > * {
+  flex-shrink: 0;
+}
+/* ===== 数据侧校验错误：单元格标红 ===== */
+.yl-table-cell.yl-table-cell-error {
+  box-shadow: inset 0 0 0 1px var(--color-error);
+  background-color: var(--color-error-soft);
+}
+.yl-table-cell.yl-table-cell-error :deep(.n-input),
+.yl-table-cell.yl-table-cell-error :deep(.n-base-selection),
+.yl-table-cell.yl-table-cell-error :deep(.n-date-picker) {
+  --n-border: 1px solid var(--color-error) !important;
+  --n-border-hover: 1px solid var(--color-error) !important;
+  --n-border-focus: 1px solid var(--color-error) !important;
+}
+

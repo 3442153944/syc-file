@@ -1,4 +1,4 @@
-// api/monitor/useMonitor.ts
+﻿// api/monitor/useMonitor.ts
 // 系统监控数据源。
 //
 // ── 为什么不是 HTTP 轮询 ──────────────────────────────────
@@ -8,7 +8,7 @@
 // emit `monitor-metrics` 事件 → 这里接收。离开页面 unsubscribe，服务端随即停止采样。
 //
 // Web 端没有常驻 WS（那条连接在 Rust 里），退化成 HTTP 轮询兜底。
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { httpGet } from '../http'
@@ -207,75 +207,91 @@ export async function fetchLatestPorts(): Promise<PortFrame | null> {
 }
 
 /**
- * 订阅监控数据。返回响应式的 system / network / processes / listeningPorts /
- * portConnections / connected。
+ * 监控数据是进程级单例：订阅/轮询只建一次，页面切换不重建。
  *
- * 进程/端口明细复用同一条监控推送（Tauri 下是 WS，见 MonitorFrame 的注释），
- * 不另开 HTTP 轮询——那样等于给同一份数据建第二条连接，白多一份连接建立开销。
- * Web 端没有常驻 WS，退化成轮询时把这两个接口也带上，语义保持一致。
+ * 早先的实现把 WS 订阅和一组 ref 绑在页面生命周期上，离开页面就 unsubscribe、
+ * 数据随之销毁；再回到首页要等下一帧推送，表现为「服务器状态更新延迟」。
+ * 现在状态常驻，页面只是消费同一份数据，返回首页立即恢复。
  *
  * @param intervalSec 期望推送间隔（秒），服务端夹到 [1,10]；也是 Web 兜底轮询的间隔。
+ *        只有第一次调用生效，后续页面复用同一条订阅。
  */
-export function useMonitor(intervalSec = 2) {
-  const system = ref<SystemMetrics | null>(null)
-  const network = ref<NetworkMetrics | null>(null)
-  const processes = ref<ProcessInfo[] | null>(null)
-  const listeningPorts = ref<ListeningPort[] | null>(null)
-  const portConnections = ref<PortConnCount[] | null>(null)
-  const connected = ref(false)
+const system = ref<SystemMetrics | null>(null)
+const network = ref<NetworkMetrics | null>(null)
+const processes = ref<ProcessInfo[] | null>(null)
+const listeningPorts = ref<ListeningPort[] | null>(null)
+const portConnections = ref<PortConnCount[] | null>(null)
+const connected = ref(false)
+const lastUpdated = ref(0)
 
-  let unlisten: UnlistenFn | null = null
-  let pollTimer: ReturnType<typeof setInterval> | null = null
+let unlisten: UnlistenFn | null = null
+let starting: Promise<void> | null = null
+let started = false
 
-  async function startTauri() {
-    unlisten = await listen<MonitorFrame>('monitor-metrics', (e) => {
-      if (e.payload.system) system.value = e.payload.system
-      if (e.payload.network) network.value = e.payload.network
-      if (e.payload.processes) processes.value = e.payload.processes
-      if (e.payload.listening_ports) listeningPorts.value = e.payload.listening_ports
-      if (e.payload.port_connections) portConnections.value = e.payload.port_connections
-      connected.value = true
-    })
-    await invoke('subscribe_monitor', { interval: intervalSec })
+function applyFrame(frame: MonitorFrame) {
+  if (frame.system) system.value = frame.system
+  if (frame.network) network.value = frame.network
+  if (frame.processes) processes.value = frame.processes
+  if (frame.listening_ports) listeningPorts.value = frame.listening_ports
+  if (frame.port_connections) portConnections.value = frame.port_connections
+  connected.value = true
+  lastUpdated.value = Date.now()
+}
+
+async function pollOnce() {
+  try {
+    const [sys, net, latestProcs, latestPorts] = await Promise.all([
+      httpGet<SystemMetrics>('/monitor/system'),
+      httpGet<NetworkMetrics>('/monitor/network'),
+      fetchLatestProcesses().catch(() => null),
+      fetchLatestPorts().catch(() => null),
+    ])
+    system.value = sys
+    network.value = net
+    if (latestProcs) processes.value = latestProcs.processes
+    if (latestPorts) {
+      listeningPorts.value = latestPorts.listening_ports
+      portConnections.value = latestPorts.port_connections
+    }
+    connected.value = true
+    lastUpdated.value = Date.now()
+  } catch {
+    connected.value = false
   }
+}
 
-  async function pollOnce() {
+async function startMonitor(intervalSec: number) {
+  if (started) return
+  if (starting) return starting
+  starting = (async () => {
     try {
-      const [sys, net, latestProcs, latestPorts] = await Promise.all([
-        httpGet<SystemMetrics>('/monitor/system'),
-        httpGet<NetworkMetrics>('/monitor/network'),
-        fetchLatestProcesses().catch(() => null),
-        fetchLatestPorts().catch(() => null),
-      ])
-      system.value = sys
-      network.value = net
-      if (latestProcs) processes.value = latestProcs.processes
-      if (latestPorts) {
-        listeningPorts.value = latestPorts.listening_ports
-        portConnections.value = latestPorts.port_connections
+      if (isTauri()) {
+        unlisten = await listen<MonitorFrame>('monitor-metrics', (e) => applyFrame(e.payload))
+        await invoke('subscribe_monitor', { interval: intervalSec })
+      } else {
+        await pollOnce()
+        setInterval(pollOnce, intervalSec * 1000)
       }
-      connected.value = true
+      started = true
     } catch {
+      // 启动失败时保留未启动状态，下次页面进入重试
+      unlisten?.()
+      unlisten = null
       connected.value = false
     }
+  })()
+  try {
+    await starting
+  } finally {
+    starting = null
   }
+}
 
+export function useMonitor(intervalSec = 2) {
   onMounted(() => {
-    if (isTauri()) {
-      startTauri()
-    } else {
-      pollOnce()
-      pollTimer = setInterval(pollOnce, intervalSec * 1000)
-    }
+    void startMonitor(intervalSec)
   })
-
-  onUnmounted(() => {
-    if (unlisten) unlisten()
-    if (pollTimer) clearInterval(pollTimer)
-    if (isTauri()) invoke('unsubscribe_monitor').catch(() => {})
-  })
-
-  return { system, network, processes, listeningPorts, portConnections, connected }
+  return { system, network, processes, listeningPorts, portConnections, connected, lastUpdated }
 }
 
 // ── 格式化小工具 ──────────────────────────────────────────

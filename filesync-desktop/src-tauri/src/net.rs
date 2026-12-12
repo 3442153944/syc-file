@@ -19,7 +19,7 @@ use crate::logger;
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
@@ -34,6 +34,13 @@ const FAILURE_PROBE_COOLDOWN: Duration = Duration::from_secs(30);
 
 /// 当前没有任何节点可用时的重试间隔。此时不能还按 15 分钟等——网一恢复要尽快回来。
 const OFFLINE_RETRY: Duration = Duration::from_secs(60);
+
+/// 连续探测失败多少次才判定当前入口故障。单次 ping 超时可能只是上行被上传占满，
+/// 立刻换路会掐断在途请求，反而让速度雪崩。
+const FAILOVER_MIN_FAILURES: u32 = 2;
+
+/// 两次自动切换的最小间隔。避免 A 抖一下切到 B、B 抖一下又切回 A 的来回甩。
+const FAILOVER_SWITCH_COOLDOWN_MS: u64 = 60_000;
 
 // ── 对外数据结构 ──────────────────────────────────────────────────────────────
 
@@ -101,6 +108,10 @@ struct NetRuntime {
     app: AppHandle,
     config: SharedSyncConfig,
     health: RwLock<HashMap<String, NodeHealth>>,
+    /// 每个节点连续探测失败次数（可达时清零）。灾备判定看它，不看单次超时。
+    failures: RwLock<HashMap<String, u32>>,
+    /// 上一次「自动切换」的本地毫秒时间戳；手动切换不参与冷却。
+    last_auto_switch_ms: AtomicI64,
     /// 节点世代号。每切一次 +1；在途请求靠它感知「我该放弃了」。
     epoch: AtomicU64,
     switch_tx: watch::Sender<u64>,
@@ -126,6 +137,8 @@ pub fn init(app: AppHandle, config: SharedSyncConfig) {
         app,
         config,
         health: RwLock::new(HashMap::new()),
+        failures: RwLock::new(HashMap::new()),
+        last_auto_switch_ms: AtomicI64::new(0),
         epoch: AtomicU64::new(0),
         switch_tx,
         last_failure_probe: Mutex::new(None),
@@ -352,6 +365,15 @@ pub async fn probe_all() -> Vec<NodeHealth> {
         None => return vec![],
     };
     let out = futures_util::future::join_all(nodes.iter().map(probe_node)).await;
+    // 手动/定时全量探测到可达的节点即清空它的失败计数（不能靠一次失败就长期背着旧账）。
+    if let Some(r) = rt() {
+        let mut failures = r.failures.write();
+        for h in &out {
+            if h.reachable {
+                failures.remove(&h.id);
+            }
+        }
+    }
     emit_status();
     out
 }
@@ -373,6 +395,17 @@ pub async fn check_active_and_failover(trigger: &str) -> bool {
     result
 }
 
+/// 探测当前入口。失败后再复测一次：大文件上传把上行占满时，单次 ping 超时很常见，
+/// 不能据此判定节点故障（换路会掐断在途请求，速度反而雪崩）。
+async fn probe_active(node: &ServerNode) -> NodeHealth {
+    let first = probe_node(node).await;
+    if first.reachable {
+        return first;
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    probe_node(node).await
+}
+
 async fn do_check(r: &'static NetRuntime, trigger: &str) -> bool {
     let (active, auto, nodes) = {
         let cfg = r.config.read();
@@ -387,8 +420,9 @@ async fn do_check(r: &'static NetRuntime, trigger: &str) -> bool {
         None => return false,
     };
 
-    let h = probe_node(&active).await;
+    let h = probe_active(&active).await;
     if h.reachable {
+        r.failures.write().remove(&active.id);
         logger::debug(
             "net",
             format!("[{}] 节点 {} 可达 {}ms", trigger, active.name, h.latency_ms),
@@ -396,12 +430,26 @@ async fn do_check(r: &'static NetRuntime, trigger: &str) -> bool {
         emit_status();
         return true;
     }
+    let failures = {
+        let mut map = r.failures.write();
+        let streak = map.entry(active.id.clone()).or_insert(0);
+        *streak += 1;
+        *streak
+    };
     logger::warn(
         "net",
-        format!("[{}] 节点 {} 不可达: {}", trigger, active.name, h.message),
+        format!(
+            "[{}] 节点 {} 不可达（连续 {} 次）: {}",
+            trigger, active.name, failures, h.message
+        ),
     );
 
     if !auto {
+        emit_status();
+        return false;
+    }
+    // 单次抖动不换路：连续失败到阈值再说，避免「切一下、抖一下、再切回来」。
+    if failures < FAILOVER_MIN_FAILURES {
         emit_status();
         return false;
     }
@@ -413,21 +461,53 @@ async fn do_check(r: &'static NetRuntime, trigger: &str) -> bool {
         return false;
     }
     let health = futures_util::future::join_all(others.iter().map(probe_node)).await;
+    // 把当前入口也放进候选表：核心需要它的失败计数，且「保持当前」也是一种决策。
+    let mut candidates: Vec<sys_core::node_selection::NodeHealth> = health
+        .iter()
+        .map(|h| sys_core::node_selection::NodeHealth {
+            id: h.id.clone(),
+            reachable: h.reachable,
+            latency_ms: h.latency_ms,
+            backend: h.server_node.clone(),
+            failures: 0,
+        })
+        .collect();
+    candidates.push(sys_core::node_selection::NodeHealth {
+        id: active.id.clone(),
+        reachable: false,
+        latency_ms: h.latency_ms,
+        backend: h.server_node.clone(),
+        failures,
+    });
     // 桌面与 Android 的选择决策共用 sync_core，探测和切换仍由各平台执行。
     let input = sys_core::node_selection::SelectionInput {
-        active: active.id.clone(), auto_failover: auto, required_backend: None,
-        nodes: health.iter().map(|h| sys_core::node_selection::NodeHealth {
-            id: h.id.clone(), reachable: h.reachable, latency_ms: h.latency_ms, backend: h.server_node.clone(),
-        }).collect(),
+        active: active.id.clone(),
+        auto_failover: auto,
+        required_backend: None,
+        nodes: candidates,
+        min_failures: FAILOVER_MIN_FAILURES,
+        switch_cooldown_ms: FAILOVER_SWITCH_COOLDOWN_MS,
+        last_switch_ms: r.last_auto_switch_ms.load(Ordering::Relaxed),
+        now_ms: now_ms(),
     };
-    let best = sys_core::node_selection::select(&input)
-        .and_then(|id| health.into_iter().find(|h| h.id == id));
 
-    match best {
-        Some(b) => {
+    match sys_core::node_selection::decide(&input) {
+        sys_core::node_selection::Decision::Switch(id) => {
+            let Some(target) = health.into_iter().find(|h| h.id == id) else {
+                return false;
+            };
             let reason = format!("{} 不可达（{}）", active.name, h.message);
-            match switch_to(&b.id, &reason) {
-                Ok(_) => true,
+            match switch_to(&target.id, &reason) {
+                Ok(_) => {
+                    r.last_auto_switch_ms
+                        .store(now_ms(), Ordering::Relaxed);
+                    r.failures.write().clear();
+                    logger::info(
+                        "net",
+                        format!("自动灾备已切换，{} 秒内不再自动切换", FAILOVER_SWITCH_COOLDOWN_MS / 1000),
+                    );
+                    true
+                }
                 Err(e) => {
                     logger::error("net", format!("自动切换失败: {}", e));
                     emit_status();
@@ -435,7 +515,15 @@ async fn do_check(r: &'static NetRuntime, trigger: &str) -> bool {
                 }
             }
         }
-        None => {
+        sys_core::node_selection::Decision::Keep(_) => {
+            logger::warn(
+                "net",
+                "当前入口仍不可达，但切换冷却中或候选不达标：保持现状，等网络恢复",
+            );
+            emit_status();
+            false
+        }
+        sys_core::node_selection::Decision::NoCandidate => {
             logger::error("net", "所有节点均不可达，保持当前节点等待网络恢复");
             emit_status();
             false

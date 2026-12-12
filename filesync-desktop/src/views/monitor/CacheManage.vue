@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 缓存管理（管理员）：跨用户查看粘贴快传缓存，可以按用户名过滤，手动清理不用等自动过期
 import {h, onMounted, ref} from 'vue'
 import {NButton, NSpace, NTag, NInput, useDialog, useMessage} from 'naive-ui'
@@ -151,15 +151,15 @@ const columns: DataTableColumns<AdminQuickShareItem> = [
 <style scoped>
 .cache-manage-container {
   padding: 16px;
-  background-color: #fff;
+  background-color: var(--color-surface);
   border-radius: 8px;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.05);
   height: 100%;
   display: flex;
   flex-direction: column;
 }
-.toolbar { margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #f0f0f0; }
-.title { font-size: 16px; font-weight: bold; color: #303133; }
+.toolbar { margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--color-border); }
+.title { font-size: 16px; font-weight: bold; color: var(--color-text-primary); }
 .table-wrapper { flex: 1; overflow: auto; }
 .pagination-wrapper { margin-top: 16px; display: flex; justify-content: flex-end; }
 </style>

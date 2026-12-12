@@ -6,3 +6,5 @@ pub(crate) mod receiver_ffi;
 mod receiver_finalize;
 mod receiver_incremental;
 mod receiver_observe;
+pub(crate) mod receiver_stream;
+pub(crate) mod receiver_stream_ffi;

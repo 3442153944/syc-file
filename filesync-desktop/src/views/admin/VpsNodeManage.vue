@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // VPS 节点面板管理：每条节点自带一个随机入口路径 + 访问秘钥，点「打开」即进面板。
 //
 // 面板本身只监听回环：入口路径负责「校验秘钥 → 种 cookie → 302 到面板真实路径」，
@@ -300,7 +300,7 @@ const columns: DataTableColumns<VpsNode> = [
     title: '节点', key: 'title', minWidth: 170,
     render: (r) => h('div', {style: 'line-height:1.5'}, [
       h('div', {style: 'font-weight:600'}, r.title),
-      h('div', {style: 'font-size:12px;color:#888'}, [
+      h('div', {style: 'font-size:12px;color:var(--color-text-tertiary)'}, [
         h(NTag, {size: 'tiny', bordered: false}, () => r.code),
         h('span', {style: 'margin-left:6px'},
           [r.provider, r.region].filter(Boolean).join(' · ') || '—'),
@@ -312,7 +312,7 @@ const columns: DataTableColumns<VpsNode> = [
     render: (r) => h('div', {style: 'line-height:1.5;font-size:12px'}, [
       h('div', {style: 'font-family:ui-monospace,monospace'},
         `${r.panel_scheme}://${r.host}:${r.panel_port}`),
-      h('div', {style: 'color:#888;font-family:ui-monospace,monospace'}, r.panel_path),
+      h('div', {style: 'color:var(--color-text-tertiary);font-family:ui-monospace,monospace'}, r.panel_path),
     ]),
   },
   {
@@ -336,12 +336,12 @@ const columns: DataTableColumns<VpsNode> = [
         h(NTag, {size: 'small', type: STATUS_TYPE[r.last_status] || 'default'},
           () => STATUS_TEXT[r.last_status] || r.last_status),
         r.last_status === 'ok'
-          ? h('span', {style: 'color:#888'}, `${r.last_latency_ms}ms`)
+          ? h('span', {style: 'color:var(--color-text-tertiary)'}, `${r.last_latency_ms}ms`)
           : null,
       ]),
-      h('div', {style: 'color:#aaa'}, fmtTime(r.last_checked_at)),
+      h('div', {style: 'color:var(--color-text-tertiary)'}, fmtTime(r.last_checked_at)),
       r.last_status === 'fail' && r.last_error
-        ? h('div', {style: 'color:#d03050;wordBreak:break-all'}, r.last_error)
+        ? h('div', {style: 'color:var(--color-error);wordBreak:break-all'}, r.last_error)
         : null,
     ]),
   },
@@ -349,13 +349,13 @@ const columns: DataTableColumns<VpsNode> = [
     title: '流量', key: 'traffic', width: 170,
     render: (r) => {
       const used = (r.traffic_up || 0) + (r.traffic_down || 0)
-      if (!used) return h('span', {style: 'color:#bbb'}, '—')
+      if (!used) return h('span', {style: 'color:var(--color-text-tertiary)'}, '—')
       return h('div', {style: 'line-height:1.5;font-size:12px'}, [
         h('div', `↑ ${fmtBytes(r.traffic_up)}  ↓ ${fmtBytes(r.traffic_down)}`),
-        h('div', {style: 'color:#888'},
+        h('div', {style: 'color:var(--color-text-tertiary)'},
           r.traffic_total > 0 ? `共 ${fmtBytes(r.traffic_total)}` : '不限量'),
         r.traffic_expire
-          ? h('div', {style: 'color:#888'}, `到期 ${fmtTime(r.traffic_expire)}`)
+          ? h('div', {style: 'color:var(--color-text-tertiary)'}, `到期 ${fmtTime(r.traffic_expire)}`)
           : null,
       ])
     },
@@ -604,17 +604,17 @@ onMounted(fetchList)
 .vps-page { padding: 4px 2px; }
 .page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 12px; }
 .page-head h2 { margin: 0 0 4px; font-size: 18px; }
-.hint { color: #888; font-size: 12px; margin: 0; line-height: 1.6; max-width: 760px; }
+.hint { color: var(--color-text-tertiary); font-size: 12px; margin: 0; line-height: 1.6; max-width: 760px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
-.label { font-size: 12px; color: #888; margin-bottom: 6px; }
+.label { font-size: 12px; color: var(--color-text-tertiary); margin-bottom: 6px; }
 .link-row { display: flex; gap: 8px; margin-bottom: 8px; align-items: flex-start; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
-.inline-hint { color: #999; font-size: 12px; margin-left: 8px; }
-.field-hint { color: #999; font-size: 12px; margin: -8px 0 12px 104px; line-height: 1.6; }
+.inline-hint { color: var(--color-text-tertiary); font-size: 12px; margin-left: 8px; }
+.field-hint { color: var(--color-text-tertiary); font-size: 12px; margin: -8px 0 12px 104px; line-height: 1.6; }
 .empty-slot { padding: 48px 0; text-align: center; }
-.empty-title { font-size: 14px; color: #666; }
-.empty-hint { font-size: 12px; color: #999; margin-top: 6px; }
+.empty-title { font-size: 14px; color: var(--color-text-secondary); }
+.empty-hint { font-size: 12px; color: var(--color-text-tertiary); margin-top: 6px; }
 .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin-top: 14px; font-size: 12px; }
-.detail-grid .k { color: #999; margin-right: 8px; }
-.detail-grid .v { color: #333; font-family: ui-monospace, monospace; }
+.detail-grid .k { color: var(--color-text-tertiary); margin-right: 8px; }
+.detail-grid .v { color: var(--color-text-primary); font-family: ui-monospace, monospace; }
 </style>

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Windows 一键部署后端（构建 sys_core + Go 二进制、生成配置、起 redis、启动后端）。
 
@@ -95,7 +95,7 @@ if (-not $SkipBuild) {
         if (-not (Test-Path (Join-Path $serverUi 'CMakeLists.txt'))) { Die "找不到 $serverUi\CMakeLists.txt" }
         $qtBin = Join-Path $QtDir 'bin'
         if (-not (Test-Path (Join-Path $qtBin 'windeployqt.exe'))) { Die "找不到 Qt（$QtDir），可用 -QtDir 指定 Qt 6 的 mingw_64 目录" }
-        $qtRoot = Split-Path $QtDir -Parent
+        $qtRoot = Split-Path (Split-Path $QtDir -Parent) -Parent
         $mingwBin = Join-Path $qtRoot 'Tools\mingw1310_64\bin'
         $ninjaExe = Join-Path $qtRoot 'Tools\Ninja\ninja.exe'
         $env:Path = $qtBin + ';' + $mingwBin + ';' + (Split-Path $ninjaExe -Parent) + ';' + $env:Path

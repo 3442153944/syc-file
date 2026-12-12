@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import {ref, computed, onMounted, watch} from 'vue'
 import {invoke, isTauri} from '@tauri-apps/api/core'
 import {open} from '@tauri-apps/plugin-dialog'
@@ -193,7 +193,7 @@ onMounted(refresh)
               <td style="max-width:220px;white-space:pre-wrap">{{ rel.notes }}</td>
               <td><n-button size="tiny" type="error" @click="confirmDelete(rel)">删除</n-button></td>
             </tr>
-            <tr v-if="!releases.length"><td colspan="8" style="text-align:center;color:#999">暂无发布版本</td></tr>
+            <tr v-if="!releases.length"><td colspan="8" style="text-align:center;color:var(--color-text-tertiary)">暂无发布版本</td></tr>
           </tbody>
         </n-table>
       </n-space>

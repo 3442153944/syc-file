@@ -1,4 +1,4 @@
-// core/SyncPlanner.kt
+﻿// core/SyncPlanner.kt
 // upload_planner（多路径自适应上传决策核心）的 Kotlin 门面（JNI）。
 //
 // 对应 Rust 侧 Android/sync_core_jni/src/lib.rs 的 nativePlanner* 兼容入口。
@@ -67,7 +67,7 @@ object SyncPlanner {
     fun report(handle: Long, reportJson: String): Boolean =
         runCatching { nativePlannerReport(handle, reportJson) == 0 }.getOrDefault(false)
 
-    /** 接入会话（首个 upload 与 404 后重新 init 都用它）。 */
+    /** 接入会话（首个 upload 与 404 后重新 init 都用它）；missingJson 为字节区间 [[start,end),...]。 */
     fun resume(handle: Long, uploadId: String, missingJson: String): Boolean =
         runCatching { nativePlannerResume(handle, uploadId, missingJson) == 0 }.getOrDefault(false)
 

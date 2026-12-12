@@ -24,9 +24,12 @@ extern "C" {
 /* v5 新增：服务端分片接收器系列错误码 */
 #define FC_ERR_NOT_FOUND -6 /* receiver 不存在 */
 #define FC_ERR_ABANDONED -7 /* 该 (index, attempt_id) 已被放弃 */
+/* v6 新增：流式接收器整文件哈希校验失败（会话保留，可修复后重试） */
+#define FC_ERR_VERIFY -8
 
 /* ABI 版本，链接自检用。v2：新增 fc_evict 与 FC_ERR_SIZE_MISMATCH；v3：新增 fc_describe；
- * v4：新增 fc_sys_snapshot/fc_free_string；v5：新增服务端接收器 fc_receiver_* 系列 */
+ * v4：新增 fc_sys_snapshot/fc_free_string；v5：新增服务端接收器 fc_receiver_* 系列；
+ * v6：新增流式接收器 fc_stream_* 系列与 FC_ERR_VERIFY（上传协议 v2） */
 int32_t fc_abi_version(void);
 
 /* 预分配临时文件到 total_size；已存在则只调整长度，不清空（支持续传复用） */
@@ -171,6 +174,70 @@ int32_t fc_receiver_abandon(const char *upload_id, uint32_t index, const char *a
 
 /* 移除 receiver（不 flush、不写盘；幂等，不存在返回 FC_OK）。 */
 int32_t fc_receiver_close(const char *upload_id);
+
+/* -------------------------------------------------------------------------
+ * v6 新增：流式接收器（上传协议 v2，VM 单 Go 进程部署，进程内状态）。
+ *
+ * 没有分片网格：客户端按链路实时测速发送任意 [offset, offset+len) 段，服务端定位写、
+ * 维护合并后的已接收区间；complete 用整文件 blake3 与客户端在 init 给出的 file_hash
+ * 比对（BLAKE3 树根与切分方式无关）。校验失败时客户端按块发期望哈希，服务端逐块比对、
+ * 丢弃不匹配区间，只让客户端重传这些区间（FC_ERR_VERIFY 保留会话）。
+ *
+ * 字符串要求 UTF-8；负数为 FC_ERR_*；全部入口 catch_unwind。
+ * ------------------------------------------------------------------------- */
+
+/* 一次 write/drop/flush 的进度快照（Rust #[repr(C)]，字段顺序固定） */
+typedef struct fc_stream_result {
+    int64_t received_bytes; /* 已覆盖字节数（区间合并后，不重复计数） */
+    int32_t complete;       /* 1 = 已覆盖 [0,total_size) */
+    int32_t snapshot_ready; /* 1 = dirty 且距上次信号 >= 快照间隔（约 1s） */
+    int32_t reserved;       /* 恒 0 */
+} fc_stream_result;
+
+/* 打开/注册流式接收器。intervals_json 为 Redis 快照（NULL/空 = 新会话），格式
+ * [[start,end],...]。返回 1 = 新建；0 = 已存在（参数一致）；负 = FC_ERR_*。 */
+int32_t fc_stream_open(const char *upload_id, const char *path, uint64_t total_size,
+                       const char *intervals_json, uint64_t ttl_secs);
+
+/* 1 = 存在；0 = 不存在 */
+int32_t fc_stream_exists(const char *upload_id);
+
+/* 接收一段字节（写盘 + 合并区间 + 更新进度）。out 可为 NULL。 */
+int32_t fc_stream_write(const char *upload_id, uint64_t offset,
+                        const uint8_t *data, size_t len, fc_stream_result *out);
+
+/* 只刷新活动时间/快照信号（complete 前调用）。out 可为 NULL。 */
+int32_t fc_stream_flush(const char *upload_id, fc_stream_result *out);
+
+/* 已接收字节数；负 = FC_ERR_* */
+int64_t fc_stream_received(const char *upload_id);
+
+/* 缺失区间 JSON [[start,end],...]；调用方用 fc_string_free 释放。失败返回 NULL。 */
+char *fc_stream_missing_json(const char *upload_id);
+
+/* 已接收区间 JSON（Redis 快照）；调用方用 fc_string_free 释放。 */
+char *fc_stream_intervals_json(const char *upload_id);
+
+/* 计算磁盘上 [offset, offset+len) 的 blake3 -> out32(32B)，修复流程逐块比对用。 */
+int32_t fc_stream_block_hash(const char *upload_id, uint64_t offset, uint64_t len,
+                             uint8_t *out32);
+
+/* 把区间标记为缺失（块哈希不匹配时调用）。out 可为 NULL。 */
+int32_t fc_stream_drop(const char *upload_id, uint64_t offset, uint64_t len,
+                       fc_stream_result *out);
+
+/* Go 成功写 Redis 快照后调用：清 dirty。 */
+int32_t fc_stream_snapshot_ack(const char *upload_id);
+
+/* 校验整文件：必须已收齐；expected32 为客户端 file_hash。
+ * - FC_OK：接收器已移除；out_hash32 写整文件哈希。
+ * - FC_ERR_VERIFY：哈希不一致，接收器保留（客户端按块修复后重试 finalize）。
+ * - FC_ERR_ARG：未收齐或参数非法；FC_ERR_NOT_FOUND：接收器不存在。 */
+int32_t fc_stream_finalize(const char *upload_id, const uint8_t *expected32,
+                           uint8_t *out_hash32);
+
+/* 移除流式接收器（幂等）。 */
+int32_t fc_stream_close(const char *upload_id);
 
 /* 外部运行时上传桥（feature=upload）。所有决策和文件读取由 sys_core 执行，
  * 宿主只泵送事件、执行 HTTP 并取回二进制请求体。 */

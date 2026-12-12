@@ -41,7 +41,9 @@ var (
 	ErrReceiverNotFound = errors.New("synccore: 接收器不存在")
 	// ErrReceiverAbandoned v5 receiver：该 (index, attempt_id) 分片尝试已被放弃。
 	ErrReceiverAbandoned = errors.New("synccore: 分片尝试已放弃")
-	ErrUnknown           = errors.New("synccore: 未知错误")
+	// ErrVerify v6 流式接收器：整文件哈希与客户端 file_hash 不一致（会话保留，可修复后重试）。
+	ErrVerify  = errors.New("synccore: 整文件校验失败")
+	ErrUnknown = errors.New("synccore: 未知错误")
 )
 
 func codeToErr(rc C.int32_t) error {
@@ -62,6 +64,8 @@ func codeToErr(rc C.int32_t) error {
 		return ErrReceiverNotFound
 	case C.FC_ERR_ABANDONED:
 		return ErrReceiverAbandoned
+	case C.FC_ERR_VERIFY:
+		return ErrVerify
 	default:
 		return ErrUnknown
 	}
