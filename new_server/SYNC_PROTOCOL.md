@@ -237,10 +237,44 @@ SyncConflict：
 
 ---
 
-## 5. 传输接口复用（不变）
+## 5. 传输接口复用
 
-- 上传：`POST /v1/file/upload/init` + `/chunk` + `/complete` 分片协议（blake3 校验，详见 `sync_core/README.md`）
 - 下载：`GET /v1/file/download?path=远端目录&name=文件名&device_id=&token=` 支持 Range
+
+### 5.1 上传协议 v2（流式，当前）
+
+没有分片网格：客户端按链路实时测速发送任意 `[offset, offset+len)` 段，服务端定位写并维护
+「已接收字节区间」；进度/续传都按字节区间表达，不再有 chunk_size / 叶子哈希 / Merkle 树根。
+
+1. `POST /v1/file/upload/init`
+   ```json
+   {"path":"/dir","name":"a.bin","total_size":123,"file_hash":"<blake3 hex>",
+    "streaming":true,"device_id":"...","on_conflict":"","sync":false,"base_hash":""}
+   ```
+   响应：`{"upload_id","instant":false,"streaming":true,"total_size",
+   "received_bytes":0,"missing":[[0,123]]}`。`missing` 是已合并的缺失字节区间（`[start,end)`）；
+   续传时同样按它表达。`instant=true` 表示秒传，客户端不得再调 complete。
+2. `POST /v1/file/upload/chunk?upload_id=<id>&offset=<byte offset>`，body 为原始字节。
+   允许乱序/重叠（重复写同样字节幂等）；单次 body 上限 16MiB。响应：
+   `{"offset","length","received_bytes","complete":false}`。
+3. `GET /v1/file/upload/status?upload_id=<id>` → `{"found":true,"streaming":true,
+   "total_size","received_bytes","missing":[[...]]}`。
+4. `POST /v1/file/upload/complete` `{"upload_id","device_id"}`：
+   收齐后服务端对整文件算 blake3，与 init 的 `file_hash` 比对；一致 → 原子 rename 落盘并返回
+   文件记录（快传则返回分享记录）。不一致 → `422 {"verify_failed":true,"received_bytes"}`，
+   **会话保留**。
+5. `POST /v1/file/upload/verify`（仅在校验失败后的修复阶段使用）
+   ```json
+   {"upload_id":"...","block_size":1048576,"start_block":0,
+    "hashes":"<hex(N*32B，每块 blake3)>"}
+   ```
+   服务端逐块回读比对，把不匹配块从已接收区间剔除，返回
+   `{"bad":[[start,end],...],"received_bytes":N}`。客户端只重传 `bad` 区间后重新 complete。
+   `block_size` 取 64KiB~16MiB（64KiB 的整数倍），单次最多 4096 块。
+
+约束：服务端为单 Go 进程/单实例部署（接收器是进程内状态）；Redis 只存低频区间快照，
+进程重启后按快照重建，未快照的区间由客户端按 `missing` 重传。旧的 `chunk_size/leaf_hashes/
+merkle_root` 分片路径仍保留在服务端供未升级客户端使用，新客户端不再发送这些字段。
 
 ---
 

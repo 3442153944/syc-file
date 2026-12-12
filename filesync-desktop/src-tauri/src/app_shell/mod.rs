@@ -5,5 +5,6 @@
 pub mod log_window;
 pub mod menu;
 pub mod quick_paste;
+pub mod shell_menu;
 pub mod tray;
 pub mod window;

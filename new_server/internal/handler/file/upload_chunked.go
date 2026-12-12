@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -53,14 +54,15 @@ type uploadInitReq struct {
 	Path string `json:"path"`
 	Name string `json:"name" binding:"required"`
 	// OnConflict 目标已存在时怎么办：reject（默认）/ timestamp（自动加时间戳）。
-	OnConflict string   `json:"on_conflict"`
-	TotalSize  int64    `json:"total_size" binding:"required"`
-	ChunkSize  int64    `json:"chunk_size" binding:"required"`
-	ChunkCount int      `json:"chunk_count" binding:"required"`
-	MerkleRoot string   `json:"merkle_root" binding:"required"` // hex blake3 树根
-	FileHash   string   `json:"file_hash" binding:"required"`   // hex blake3 整文件哈希
-	LeafHashes []string `json:"leaf_hashes" binding:"required"` // 每片叶子哈希 hex，len==ChunkCount
-	DeviceID   string   `json:"device_id"`                      // 源设备（秒传时同步派发需排除）
+	OnConflict string `json:"on_conflict"`
+	TotalSize  int64  `json:"total_size" binding:"required"`
+	// 以下四个分片参数只有旧分片协议需要；流式（streaming=true）时客户端不发。
+	ChunkSize  int64    `json:"chunk_size"`
+	ChunkCount int      `json:"chunk_count"`
+	MerkleRoot string   `json:"merkle_root"`
+	LeafHashes []string `json:"leaf_hashes"`
+	FileHash   string   `json:"file_hash" binding:"required"` // hex blake3 整文件哈希
+	DeviceID   string   `json:"device_id"`                    // 源设备（秒传时同步派发需排除）
 
 	// Sync 标记这是同步客户端的覆盖式上传：目标已存在且内容不同时不是一律拒绝，
 	// 而是比对 BaseHash（客户端上次与服务端对齐时的版本）与服务端当前版本——一致说明
@@ -71,6 +73,9 @@ type uploadInitReq struct {
 	// QuickShare 粘贴快传模式：目标路径由服务端算（quick_share.base_path/<userID>/<uuid><ext>），
 	// 跳过普通路径的目录权限/扩展名/同名检查；complete 时不建 file 记录，直接生成分享记录。
 	QuickShare bool `json:"quick_share"`
+	// Streaming 上传协议 v2：只带 total_size + file_hash，服务端按字节区间收片，
+	// 不再有分片大小/叶子/Merkle 树根；complete 用整文件 blake3 校验。
+	Streaming bool `json:"streaming"`
 }
 
 // HandlerFuncUploadInit 分片上传第一步：校验描述信息 → 秒传查重 → 建/续会话 → 预分配临时文件。
@@ -149,32 +154,44 @@ func HandlerFuncUploadInit(db *gorm.DB, _ *redis.Client, engine *sync.Engine) gi
 			}
 		}
 
-		// 分片参数一致性：chunk_count 须等于 ceil(total/chunk)，叶子数须匹配
-		if req.ChunkSize <= 0 || req.ChunkCount <= 0 {
-			response.WriteHTTP(c, http.StatusOK, 400, "分片参数无效", nil)
-			return
-		}
-		wantCount := int((req.TotalSize + req.ChunkSize - 1) / req.ChunkSize)
-		if req.ChunkCount != wantCount || len(req.LeafHashes) != req.ChunkCount {
-			response.WriteHTTP(c, http.StatusOK, 400, "分片数量与描述不一致", nil)
-			return
-		}
-
-		// 校验描述信息自洽：用叶子哈希重算 Merkle 树根，须与提交的树根一致
-		leavesBytes, err := decodeLeaves(req.LeafHashes)
-		if err != nil {
-			response.WriteHTTP(c, http.StatusOK, 400, "叶子哈希格式错误", nil)
-			return
-		}
-		wantRoot, err := hex.DecodeString(req.MerkleRoot)
-		if err != nil || len(wantRoot) != synccore.HashSize {
-			response.WriteHTTP(c, http.StatusOK, 400, "树根格式错误", nil)
-			return
-		}
-		gotRoot, err := synccore.MerkleRoot(leavesBytes)
-		if err != nil || !bytes.Equal(gotRoot, wantRoot) {
-			response.WriteHTTP(c, http.StatusOK, 400, "描述信息树根不一致，请重新计算", nil)
-			return
+		// 描述校验：v2 只认整文件哈希；旧协议才校验分片数量与 Merkle 树根。
+		var leavesBytes []byte
+		if req.Streaming {
+			if _, herr := decodeFileHash(req.FileHash); herr != nil {
+				response.WriteHTTP(c, http.StatusOK, 400, "文件哈希格式错误", nil)
+				return
+			}
+			// 分片字段归零：会话 id 因此与旧协议会话不会撞，也不再有叶子/树根。
+			req.ChunkSize, req.ChunkCount = 0, 0
+			req.MerkleRoot, req.LeafHashes = "", nil
+		} else {
+			// 分片参数一致性：chunk_count 须等于 ceil(total/chunk)，叶子数须匹配
+			if req.ChunkSize <= 0 || req.ChunkCount <= 0 {
+				response.WriteHTTP(c, http.StatusOK, 400, "分片参数无效", nil)
+				return
+			}
+			wantCount := int((req.TotalSize + req.ChunkSize - 1) / req.ChunkSize)
+			if req.ChunkCount != wantCount || len(req.LeafHashes) != req.ChunkCount {
+				response.WriteHTTP(c, http.StatusOK, 400, "分片数量与描述不一致", nil)
+				return
+			}
+			// 校验描述信息自洽：用叶子哈希重算 Merkle 树根，须与提交的树根一致
+			decoded, derr := decodeLeaves(req.LeafHashes)
+			if derr != nil {
+				response.WriteHTTP(c, http.StatusOK, 400, "叶子哈希格式错误", nil)
+				return
+			}
+			leavesBytes = decoded
+			wantRoot, derr := hex.DecodeString(req.MerkleRoot)
+			if derr != nil || len(wantRoot) != synccore.HashSize {
+				response.WriteHTTP(c, http.StatusOK, 400, "树根格式错误", nil)
+				return
+			}
+			gotRoot, derr := synccore.MerkleRoot(leavesBytes)
+			if derr != nil || !bytes.Equal(gotRoot, wantRoot) {
+				response.WriteHTTP(c, http.StatusOK, 400, "描述信息树根不一致，请重新计算", nil)
+				return
+			}
 		}
 
 		ctx := context.Background()
@@ -248,9 +265,24 @@ func HandlerFuncUploadInit(db *gorm.DB, _ *redis.Client, engine *sync.Engine) gi
 					tempErr = os.ErrNotExist
 				}
 			}
-			if tempErr == nil && sess.MerkleRoot == req.MerkleRoot && sess.FileHash == req.FileHash &&
-				sess.TotalSize == req.TotalSize && sess.ChunkSize == req.ChunkSize {
+			if tempErr == nil && sess.Streaming == req.Streaming && sess.MerkleRoot == req.MerkleRoot &&
+				sess.FileHash == req.FileHash && sess.TotalSize == req.TotalSize && sess.ChunkSize == req.ChunkSize {
 				_ = upload_store.Global.Touch(ctx, id, uploadSessionTTL)
+				if req.Streaming {
+					received, missing, perr := streamProgress(ctx, sess)
+					if perr != nil {
+						logger.Logger.Error("恢复流式接收器失败", zap.String("upload_id", id), zap.Error(perr))
+						response.WriteHTTP(c, http.StatusOK, 500, "恢复上传进度失败", nil)
+						return
+					}
+					logger.Logger.Info("流式上传续传", zap.String("upload_id", id), zap.Int64("received", received))
+					response.WriteHTTP(c, http.StatusOK, 200, "续传", gin.H{
+						"upload_id": id, "instant": false, "streaming": true,
+						"total_size": sess.TotalSize, "received_bytes": received,
+						"missing": json.RawMessage(missing),
+					})
+					return
+				}
 				// receiver 在线时用 Rust accepted 位图：内存里已接受但尚未落盘/快照的片
 				// 不能在续传时被误判缺失而让客户端重传。
 				missing := receiverMissingChunks(ctx, id, sess.ChunkCount)
@@ -264,6 +296,7 @@ func HandlerFuncUploadInit(db *gorm.DB, _ *redis.Client, engine *sync.Engine) gi
 			// 描述对不上或临时文件已丢 → 丢弃旧会话，重新开始（客户端整份重传）。
 			// 同一 id 重用时不能残留旧的接收器状态（accepted/abandoned 缓冲）。
 			_ = synccore.ReceiverClose(id)
+			_ = synccore.StreamClose(id)
 			_ = upload_store.Global.Delete(ctx, id)
 			_ = synccore.Evict(sess.TempPath) // 先关 Rust 侧缓存句柄再删文件
 			_ = os.Remove(sess.TempPath)
@@ -272,6 +305,7 @@ func HandlerFuncUploadInit(db *gorm.DB, _ *redis.Client, engine *sync.Engine) gi
 		// 防御性清理：会话在 Redis 里已不存在，但进程内可能还有同 id 的旧 receiver
 		// （例如上一轮会话过期但接收器未到 TTL 回收）。新建会话前必须清掉，避免沿用旧接收状态。
 		_ = synccore.ReceiverClose(id)
+		_ = synccore.StreamClose(id)
 
 		// 新建会话：内容进临时文件（与目标同盘，便于原子 rename）。普通路径预分配占位；
 		// 快传命中秒传源时直接复制进临时文件（复制失败回退预分配，照常分片上传）。
@@ -309,11 +343,39 @@ func HandlerFuncUploadInit(db *gorm.DB, _ *redis.Client, engine *sync.Engine) gi
 			MerkleRoot: req.MerkleRoot, FileHash: req.FileHash,
 			Leaves: hex.EncodeToString(leavesBytes), Status: "uploading",
 			HistoryID: historyID, CreatedAt: time.Now().Unix(),
-			QuickShare: req.QuickShare,
+			QuickShare: req.QuickShare, Streaming: req.Streaming,
 		}
 		if err := upload_store.Global.Create(ctx, sess, uploadSessionTTL); err != nil {
 			logger.Logger.Error("创建上传会话失败", zap.Error(err))
 			response.WriteHTTP(c, http.StatusOK, 500, "创建会话失败", nil)
+			return
+		}
+
+		// 流式（v2）：立即打开 Rust 接收器，返回缺失字节区间。
+		// 快传秒传已把内容复制进临时文件 → 以全量区间打开，客户端直接进 complete。
+		if req.Streaming {
+			if quickShareCopied {
+				_ = synccore.StreamClose(id)
+				if _, serr := synccore.StreamOpen(id, tempPath, uint64(req.TotalSize),
+					fmt.Sprintf("[[0,%d]]", req.TotalSize), uploadSessionTTL); serr != nil {
+					logger.Logger.Error("初始化流式接收器失败", zap.String("upload_id", id), zap.Error(serr))
+					response.WriteHTTP(c, http.StatusOK, 500, "初始化接收器失败", nil)
+					return
+				}
+			}
+			received, missing, perr := streamProgress(ctx, sess)
+			if perr != nil {
+				logger.Logger.Error("初始化流式进度失败", zap.String("upload_id", id), zap.Error(perr))
+				response.WriteHTTP(c, http.StatusOK, 500, "初始化接收器失败", nil)
+				return
+			}
+			logger.Logger.Info("流式上传会话已创建", zap.String("upload_id", id), zap.String("path", fullPath),
+				zap.Int64("size", req.TotalSize), zap.Bool("quick_share", req.QuickShare))
+			response.WriteHTTP(c, http.StatusOK, 200, "ok", gin.H{
+				"upload_id": id, "instant": false, "streaming": true,
+				"total_size": req.TotalSize, "received_bytes": received,
+				"missing": json.RawMessage(missing),
+			})
 			return
 		}
 
@@ -372,6 +434,20 @@ func HandlerFuncUploadStatus(db *gorm.DB, _ *redis.Client) gin.HandlerFunc {
 		now := time.Now()
 		_ = os.Chtimes(sess.TempPath, now, now)
 		_ = upload_store.Global.Touch(ctx, id, uploadSessionTTL)
+		if sess.Streaming {
+			received, missing, perr := streamProgress(ctx, sess)
+			if perr != nil {
+				logger.Logger.Error("查询流式进度失败", zap.String("upload_id", id), zap.Error(perr))
+				response.WriteHTTP(c, http.StatusOK, 500, "查询上传进度失败", nil)
+				return
+			}
+			response.WriteHTTP(c, http.StatusOK, 200, "ok", gin.H{
+				"found": true, "streaming": true, "status": sess.Status,
+				"total_size": sess.TotalSize, "received_bytes": received,
+				"missing": json.RawMessage(missing),
+			})
+			return
+		}
 		missing := receiverMissingChunks(ctx, id, sess.ChunkCount)
 		response.WriteHTTP(c, http.StatusOK, 200, "ok", gin.H{
 			"found": true, "status": sess.Status, "chunk_size": sess.ChunkSize,

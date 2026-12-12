@@ -1,4 +1,4 @@
-// Platform facade; all chunk scheduling, reading, retry and completion logic is in sys_core.
+﻿// Platform facade; all chunk scheduling, reading, retry and completion logic is in sys_core.
 package com.sunyuanling.filesync.api.file
 import com.sunyuanling.filesync.AppConfig
 import com.sunyuanling.filesync.core.SyncCore
@@ -21,7 +21,8 @@ object ChunkedUploader {
         /** 快传与普通上传共用调度核心，仅初始化和完成结果不同。 */
         val quickShare: Boolean = false,
         val baseUrl: String = AppConfig.getBaseUrl(),
-        val resume: UploadInitData? = null,
+        /** v2 续传：init 响应形状（upload_id/streaming/total_size/received_bytes/missing 区间）。 */
+        val resume: kotlinx.serialization.json.JsonElement? = null,
         val onSession: suspend (String) -> Unit = {},
         /** 平台节点注册表可显式注入；规划与选片仍由 Rust 决定。 */
         val nodes: List<PlannerNode>? = null
@@ -47,7 +48,7 @@ object ChunkedUploader {
       catch (e: Exception) { Result.failure(e) }
     internal fun buildNodePool(baseUrl: String): List<PlannerNode> {
         val builtIns = listOf(
-            PlannerNode("ddns", "https://ddns.sunyuanling.cn/file"),
+            PlannerNode("ddns", "https://ddns.sunyuanling.cn:8443/file"),
             PlannerNode("jp", "https://jp.sunyuanling.cn:8443/file"),
             PlannerNode("hk", "https://hk.sunyuanling.cn:8443/file", parent = "ddns"),
         )

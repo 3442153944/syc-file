@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 /**
  * 网络节点设置 —— 服务器灾备的管理面板。
  *
@@ -262,7 +262,7 @@ async function handleInterval(v: number | null) {
 <style scoped>
 .tip {
   font-size: 12px;
-  color: #909399;
+  color: var(--color-text-tertiary);
   line-height: 1.7;
   margin-bottom: 12px;
 }
@@ -279,13 +279,13 @@ async function handleInterval(v: number | null) {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border: 1px solid #ebeef5;
+  border: 1px solid var(--color-border);
   border-radius: 8px;
 }
 
 .node-row.active {
-  border-color: #409eff;
-  background: #f4f9ff;
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
 }
 
 .node-main {
@@ -302,12 +302,12 @@ async function handleInterval(v: number | null) {
 
 .node-title .name {
   font-size: 14px;
-  color: #303133;
+  color: var(--color-text-primary);
 }
 
 .node-url {
   font-size: 12px;
-  color: #909399;
+  color: var(--color-text-tertiary);
   margin-top: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -324,13 +324,13 @@ async function handleInterval(v: number | null) {
 .editor {
   margin-top: 14px;
   padding: 12px;
-  border: 1px dashed #dcdfe6;
+  border: 1px dashed var(--color-border);
   border-radius: 8px;
 }
 
 .parent-hint {
   font-size: 12px;
-  color: #a8abb2;
+  color: var(--color-text-tertiary);
   line-height: 1.6;
   margin: -6px 0 8px 90px;
 }
@@ -338,7 +338,7 @@ async function handleInterval(v: number | null) {
 .settings {
   margin-top: 16px;
   padding-top: 12px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -352,12 +352,12 @@ async function handleInterval(v: number | null) {
 
 .settings .label {
   font-size: 13px;
-  color: #606266;
+  color: var(--color-text-secondary);
   width: 88px;
 }
 
 .settings .hint {
   font-size: 12px;
-  color: #a8abb2;
+  color: var(--color-text-tertiary);
 }
 </style>

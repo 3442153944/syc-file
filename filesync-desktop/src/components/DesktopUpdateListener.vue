@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import {computed, onMounted, onUnmounted, ref} from 'vue'
 import {invoke, isTauri} from '@tauri-apps/api/core'
 import {listen, type UnlistenFn} from '@tauri-apps/api/event'
@@ -91,7 +91,7 @@ onUnmounted(() => {
       </template>
       <p v-if="status.stage === 'ready'">已下载并验证签名，安装后会重新启动。</p>
       <p v-if="status.stage === 'installing'">正在安装，请完成系统的权限确认…</p>
-      <p v-if="status.error" style="color:#d03050;word-break:break-word">{{ status.error }}</p>
+      <p v-if="status.error" style="color:var(--color-error);word-break:break-word">{{ status.error }}</p>
       <n-space justify="end">
         <n-button v-if="status.mandatory && !working" @click="transfers">先处理传输</n-button>
         <n-button v-if="!status.mandatory && !working" @click="visible = false">稍后</n-button>

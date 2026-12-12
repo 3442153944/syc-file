@@ -26,6 +26,8 @@ func RegisterFileRouter(rg *gin.RouterGroup, db *gorm.DB, redisClient *redis.Cli
 	f.POST("/upload/chunk", HandlerFuncUploadChunk(db, redisClient))
 	f.POST("/upload/abandon", HandlerFuncUploadAbandon(redisClient))
 	f.POST("/upload/complete", HandlerFuncUploadComplete(db, redisClient, engine))
+	// 上传协议 v2 修复：整文件校验失败后按块比对，丢弃坏区间让客户端只重传这些范围
+	f.POST("/upload/verify", HandlerFuncUploadVerify(db))
 	f.POST("/delete", HandlerFuncDeleteFile(db, redisClient))
 	f.POST("/download-history", HandlerFuncDownloadHistory(db, redisClient))
 	// 版本历史（内容存版本仓库，见 internal/sync/version.go）

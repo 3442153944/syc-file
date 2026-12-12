@@ -1,74 +1,50 @@
-// 分片上传编排：计算文件描述（叶子/树根/整文件 blake3）→ init →（秒传则完成）
-// → 乱序并发补传缺失分片 → complete。
+// 上传编排（协议 v2：字节区间流式上传）。
 //
-// 两条路径：
-// - 自适应（默认）：分片大小只由文件大小决定，describe→init 立即开始；传输期由 planner
-//   做多路径调度，后台探测与分片并发。暂时性断网时按 planner 的 Recover 等待，或由平台
-//   对会话请求做短间隔重试；等待均随上传任务取消而中止。
-// - 固定覆盖（UploadOptions.chunk_size 有值）：跳过 planner，init/chunk 全走激活节点的旧
-//   单路径行为，可预期。
+// 流程：算整文件 blake3 → 流式 init（服务端返回缺失字节区间）→ 多路径按区间传输
+// （长度按链路实时测速自适应）→ complete（服务端整文件哈希校验）→ 校验失败时按块修复。
 //
-// planner 是同步对象，planned 是它的平台侧：分片与探测各派一个 tokio task，结果经 channel
-// 喂回主循环；Task::Wait 等在途结果，Task::Recover 只睡眠指定时长，不触发停滞超时。
-// Chunk 任务带明确 node url，必须打到该 URL（多路径必须落在同一会话上，由 planner 做
-// 同后端校验）。
+// 所有端共用这一套核心：桌面进程内直接调用，Android 走 JNI、鸿蒙走 NAPI 的同一桥接。
+// 调度器 `upload_planner` 只做决策（DRR/AIMD/探测/退避），本模块负责把任务变成 tokio
+// 任务、把结果喂回调度器，并处理会话过期（404 → 重新 init → resume）。
 //
-// 进度：字节级，基于已成功分片累计字节数回调；init 阶段先置「已落盘分片」估算基线。
-// 取消：调用方取消 upload future 即停止等待与派发；已在途分片随之取消。
-// 会话过期：分片收 code==404 → 回报 ChunkSessionGone → planner 发 Task::Reinit → 本端用
-// 同一 Description 重新 init（不重算哈希）→ planner.resume 续传。
+// 进度：字节级，基线取 init 返回的 received_bytes，之后每个成功段累加。
+// 取消：调用方取消 upload future 即停止等待与派发；在途段随之取消。
+// 慢段：超过 planner 给的期限 → ChunkSlow（链路通但慢，降窗/退避/重排，不移出池）。
+// 断链：连接失败/5xx → ChunkUnavailable（移出池、退避重连、重排该链路在途段）。
+// 修复：complete 422 verify_failed → 按 1MiB 块把期望哈希发给 /upload/verify，
+// 服务端剔除坏区间，客户端只重传这些范围（最多 3 轮）。
 //
-// 哈希规则与 sync_core/README.md 一致：叶子=blake3(分片字节)；parent=blake3(left‖right)；
-// 奇数节点原样进位；空→blake3("")；单叶子→该叶子本身。各平台通过 JNI/NAPI 复用同一实现。
+// 哈希：整文件 blake3 由 `file_blake3_hex` 计算（mmap + rayon 分块并行），
+// 与服务端/其它端逐字节一致；不再需要叶子/Merkle 树。
 pub mod bridge;
 mod bridge_ffi;
 mod executor;
-mod fixed;
 mod host;
 mod logging;
-mod planned;
 pub mod protocol;
 mod session;
+mod stream_session;
+mod streamed;
 
 pub use crate::file_core::file::file_blake3_hex;
-use crate::file_core::file::{describe, Description};
 pub use bridge_ffi::{
     fc_upload_body_free, fc_upload_bridge_version, fc_upload_cancel, fc_upload_poll,
     fc_upload_reply, fc_upload_start, fc_upload_take_body,
 };
-use fixed::run_once;
 pub use host::{
     Client, HostFuture, PlannerSettings, RequestBody, Response, UploadHost, UploadRequest,
 };
-use planned::run_planned;
-use protocol::*;
 use std::path::Path;
 use std::sync::Arc;
-
-/// 默认分片 4MiB（固定覆盖路径的缺省值）。
-pub const DEFAULT_CHUNK_SIZE: usize = 4 * 1024 * 1024;
-
-/// 默认并发分片数（固定覆盖路径的缺省值）。
-pub const DEFAULT_CONCURRENCY: usize = 3;
 
 /// 进度回调类型：`(已发送字节, 总字节)`。Arc 以便多 task 共享。
 pub type ProgressFn = Arc<dyn Fn(i64, i64) + Send + Sync + 'static>;
 
-/// 大文件描述计算不占异步运行时线程；暂停/取消命令能够立即被处理。
-pub(super) async fn describe_async(file: &Path, chunk_size: usize) -> Result<Description, String> {
-    let path = file.to_path_buf();
-    tokio::task::spawn_blocking(move || describe(&path, chunk_size))
-        .await
-        .map_err(|e| format!("描述任务失败: {e}"))?
-        .map_err(|e| format!("计算文件描述信息失败: {e}"))
-}
-
 #[derive(Clone)]
 pub struct UploadOptions {
-    /// 分片大小覆盖：None=自适应（planner 按文件大小定档 + 多路径调度 + 传输期后台探测，默认）；
-    /// Some(n)=固定 n 字节分片，走激活节点的旧单路径行为。
+    /// 预留：段长现在由调度器按链路实时测速决定（64KiB~8MiB），该字段仅用于兼容桥接参数。
     pub chunk_size: Option<usize>,
-    /// 并发覆盖：None=planner 的 per-node AIMD 窗口；Some(n)=固定协程池（固定路径用）。
+    /// 预留：并发由 planner 的 per-node AIMD 窗口决定，该字段仅用于兼容桥接参数。
     pub concurrency: Option<usize>,
     /// 本机设备 id，服务端派发同步任务时排除源设备。
     pub device_id: Arc<str>,
@@ -116,13 +92,6 @@ impl UploadOptions {
         self.on_conflict = Arc::from("timestamp");
         self
     }
-
-    /// 显式固定分片大小与并发数，跳过 planner 的自适应路径（保留旧单路径行为的开关）。
-    pub fn with_fixed_chunks(mut self, chunk_size: usize, concurrency: usize) -> Self {
-        self.chunk_size = Some(chunk_size);
-        self.concurrency = Some(concurrency);
-        self
-    }
 }
 
 impl Default for UploadOptions {
@@ -132,8 +101,8 @@ impl Default for UploadOptions {
 }
 
 /// 上传整份文件。
-/// `on_progress(sent_bytes, total_bytes)` 在 init 后及每片成功后回调。
-/// `config` 提供节点池 / 激活节点 / planner 持久化状态（自适应路径用；固定路径不读）。
+/// `on_progress(sent_bytes, total_bytes)` 在 init 后及每段成功后回调。
+/// `config` 提供节点池 / 激活节点 / planner 持久化状态。
 pub async fn upload(
     client: &Client,
     file: &Path,
@@ -141,12 +110,12 @@ pub async fn upload(
     options: &UploadOptions,
     on_progress: ProgressFn,
     config: &PlannerSettings,
-) -> Result<UploadCompleteData, String> {
+) -> Result<protocol::UploadCompleteData, String> {
     let v = upload_inner(client, file, remote_dir, options, on_progress, config).await?;
     serde_json::from_value(v).map_err(|e| format!("解析上传结果失败: {}", e))
 }
 
-/// 粘贴快传上传：与 upload() 同一条多路管道，complete 返回分享记录
+/// 粘贴快传上传：与 upload() 同一条多路径管道，complete 返回分享记录
 /// （服务端 finalizeShareLink 的 data 原样，与旧单发快传接口形状一致）。
 pub async fn quick_share_upload(
     client: &Client,
@@ -155,7 +124,7 @@ pub async fn quick_share_upload(
     options: &UploadOptions,
     on_progress: ProgressFn,
     config: &PlannerSettings,
-) -> Result<QuickShareCompleteData, String> {
+) -> Result<protocol::QuickShareCompleteData, String> {
     let session_client = client.for_upload_session();
     let v = upload_inner(
         &session_client,
@@ -166,7 +135,7 @@ pub async fn quick_share_upload(
         config,
     )
     .await?;
-    let mut data: QuickShareCompleteData =
+    let mut data: protocol::QuickShareCompleteData =
         serde_json::from_value(v).map_err(|e| format!("解析分享结果失败: {}", e))?;
     if data.entry_candidates.is_empty() {
         data.entry_candidates
@@ -184,8 +153,7 @@ pub async fn quick_share_upload(
     Err("文件已完成，但所有分享入口均不可下载；未复制失效链接".into())
 }
 
-/// upload() / quick_share_upload() 共用的传输主线：describe → init → 传片 → complete，
-/// 返回 complete 响应的原始 JSON，由调用方按模式解析。
+/// upload() / quick_share_upload() 共用主流程，返回 complete 响应的原始 JSON。
 async fn upload_inner(
     client: &Client,
     file: &Path,
@@ -194,35 +162,5 @@ async fn upload_inner(
     on_progress: ProgressFn,
     config: &PlannerSettings,
 ) -> Result<serde_json::Value, String> {
-    if let Some(chunk_size) = options.chunk_size {
-        // 固定覆盖路径：完全走旧单路径行为（含 SessionGone 重 init 一次），不探测、不多路径、
-        // 不启用自适应路径的暂时错误恢复循环。
-        let desc = describe_async(file, chunk_size).await?;
-        on_progress(0, desc.total_size);
-        match run_once(
-            client,
-            file,
-            remote_dir,
-            &desc,
-            options,
-            on_progress.clone(),
-        )
-        .await
-        {
-            Ok(d) => Ok(d),
-            Err(e) if e.is_session_gone() => run_once(
-                client,
-                file,
-                remote_dir,
-                &desc,
-                options,
-                on_progress.clone(),
-            )
-            .await
-            .map_err(|e2| e2.into_string()),
-            Err(e) => Err(e.into_string()),
-        }
-    } else {
-        run_planned(client, file, remote_dir, options, on_progress, config).await
-    }
+    streamed::run(client, file, remote_dir, options, on_progress, config).await
 }

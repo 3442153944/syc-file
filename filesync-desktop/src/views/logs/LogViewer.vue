@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 专用日志窗口视图：监听 Rust 端 `app-log` 事件，实时滚动显示同步/连接/任务日志。
 // 由 App.vue 在窗口 label === 'logs' 时全屏渲染。
 //
@@ -130,7 +130,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   background: #1e1e1e;
-  color: #d4d4d4;
+  color: var(--color-border);
   font-family: Consolas, 'Courier New', monospace;
   font-size: 12px;
 }
@@ -141,13 +141,13 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 6px 10px;
   background: #252526;
-  border-bottom: 1px solid #333;
+  border-bottom: 1px solid var(--color-text-primary);
 }
 
 .ctl {
   background: #3c3c3c;
-  color: #d4d4d4;
-  border: 1px solid #555;
+  color: var(--color-border);
+  border: 1px solid var(--color-text-secondary);
   border-radius: 3px;
   padding: 2px 6px;
   font-size: 12px;
@@ -178,7 +178,7 @@ onBeforeUnmount(() => {
 }
 
 .count {
-  color: #888;
+  color: var(--color-text-tertiary);
 }
 
 .stream {
@@ -207,7 +207,7 @@ onBeforeUnmount(() => {
 }
 
 .msg {
-  color: #d4d4d4;
+  color: var(--color-border);
   flex: 1;
 }
 </style>

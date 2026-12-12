@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 节点测速：桌面端多路径核心（sync_core::upload_planner）的探测面板。
 // 对全部节点并发跑一轮「微样本 RTT + 2MiB 上行吞吐样本」，父链节点（如 hk 的上游是 ddns）
 // 按共享瓶颈折算有效带宽；结果同时写入本地 planner 样本缓存，10 分钟内的上传直接复用。
@@ -65,7 +65,7 @@ const columns: DataTableColumns<NodeSpeed> = [
   {
     title: '有效带宽', key: 'effectiveBps', width: 120,
     render: (r) => r.effectiveBps > 0
-        ? h('span', {style: r.effectiveBps < r.uploadBps ? 'color: #e6a23c' : ''}, fmtRate(r.effectiveBps))
+        ? h('span', {style: r.effectiveBps < r.uploadBps ? 'color: var(--color-warning)' : ''}, fmtRate(r.effectiveBps))
         : '—',
   },
   {title: '初始并发', key: 'window', width: 90, render: (r) => r.window > 0 ? String(r.window) : '—'},

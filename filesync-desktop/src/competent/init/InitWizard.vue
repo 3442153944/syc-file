@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 服务器初始化向导：服务器首次启动没有任何超级管理员时，客户端自动引导到这里。
 // 三步：初始化码 → 超级管理员账号 → 基础设置，完成后自动登录。
 import {computed, ref} from 'vue'
@@ -179,7 +179,7 @@ const recheck = async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f5f7fa;
+  background: var(--color-surface-secondary);
   position: relative;
 }
 
@@ -192,7 +192,7 @@ const recheck = async () => {
 .init-card {
   width: 480px;
   max-width: calc(100vw - 32px);
-  background: #fff;
+  background: var(--color-surface);
   border-radius: 12px;
   padding: 32px 36px;
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.08);
@@ -210,7 +210,7 @@ const recheck = async () => {
 
 .init-header p {
   margin: 0;
-  color: #888;
+  color: var(--color-text-tertiary);
   font-size: 13px;
 }
 

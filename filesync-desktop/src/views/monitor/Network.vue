@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 网络监控：实时上/下行速率 + 累计流量 + 网卡明细 + WS 连接概况。数据经 WS 推送。
 import {computed, ref, watch} from 'vue'
 import {
@@ -240,8 +240,8 @@ const nicColumns = [
     <NCard size="small" title="速率曲线" style="margin-top: 12px">
       <div class="chart">
         <svg viewBox="0 0 300 60" preserveAspectRatio="none" class="spark">
-          <polyline :points="sparkline(recvHist)" fill="none" stroke="#409eff" stroke-width="1.5"/>
-          <polyline :points="sparkline(sendHist)" fill="none" stroke="#f0a020" stroke-width="1.5"/>
+          <polyline :points="sparkline(recvHist)" fill="none" stroke="var(--color-primary)" stroke-width="1.5"/>
+          <polyline :points="sparkline(sendHist)" fill="none" stroke="var(--color-warning)" stroke-width="1.5"/>
         </svg>
       </div>
       <NSpace size="large" style="margin-top: 6px">
@@ -267,7 +267,7 @@ const nicColumns = [
 
 .chart {
   height: 80px;
-  background: rgba(128, 128, 128, 0.06);
+  background: color-mix(in srgb, var(--color-border-strong) 30%, transparent);
   border-radius: 6px;
   padding: 8px;
 }
@@ -286,11 +286,11 @@ const nicColumns = [
 }
 
 .dot.recv {
-  background: #409eff;
+  background: var(--color-primary);
 }
 
 .dot.send {
-  background: #f0a020;
+  background: var(--color-warning);
 }
 
 .node-grid {
@@ -300,14 +300,14 @@ const nicColumns = [
 }
 
 .node-item {
-  border: 1px solid rgba(128, 128, 128, 0.2);
+  border: 1px solid var(--color-border);
   border-radius: 8px;
   padding: 10px 12px;
 }
 
 .node-item.active {
-  border-color: #409eff;
-  background: rgba(64, 158, 255, 0.06);
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 6%, transparent);
 }
 
 .node-head {
@@ -324,13 +324,13 @@ const nicColumns = [
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #c0c4cc;
+  background: var(--color-text-disabled);
   flex-shrink: 0;
 }
 
 .node-meta {
   font-size: 12px;
-  color: #909399;
+  color: var(--color-text-tertiary);
   margin-top: 3px;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -69,6 +69,13 @@ type Session struct {
 	// QuickShare 粘贴快传模式：complete 不建 file 记录/同步派发，直接生成分享记录。
 	QuickShare bool   `redis:"quick_share"`
 	ResultJSON string `redis:"result_json"`
+
+	// ---- 上传协议 v2（流式）----
+	// Streaming=true 时 ChunkSize/ChunkCount/Leaves/MerkleRoot 均为空，进度看
+	// ReceivedBytes 与 Intervals（已接收区间 JSON，Redis 快照；热路径以 Rust 接收器为准）。
+	Streaming     bool   `redis:"streaming"`
+	ReceivedBytes int64  `redis:"received_bytes"`
+	Intervals     string `redis:"intervals"`
 }
 
 // metaCacheEntry 一条缓存元数据。sess 按值保存, Get 返回副本, 避免调用方意外改写缓存。
@@ -125,6 +132,7 @@ func estimateSessionBytes(s *Session) int {
 	n := 256 + perString*6
 	n += len(s.ID) + len(s.FileName) + len(s.TargetPath) + len(s.TempPath)
 	n += len(s.MerkleRoot) + len(s.FileHash) + len(s.Leaves) + len(s.Status) + len(s.ResultJSON)
+	n += len(s.Intervals)
 	return n
 }
 
@@ -227,20 +235,23 @@ func (s *UploadStore) removeEntryLocked(e *metaCacheEntry) {
 // Create 写入会话元数据并设置 TTL（不预建位图，首个快照 PersistBitmap 时创建）。
 func (s *UploadStore) Create(ctx context.Context, sess *Session, ttl time.Duration) error {
 	m := map[string]interface{}{
-		"user_id":     sess.UserID,
-		"file_name":   sess.FileName,
-		"target_path": sess.TargetPath,
-		"temp_path":   sess.TempPath,
-		"total_size":  sess.TotalSize,
-		"chunk_size":  sess.ChunkSize,
-		"chunk_count": sess.ChunkCount,
-		"merkle_root": sess.MerkleRoot,
-		"file_hash":   sess.FileHash,
-		"leaves":      sess.Leaves,
-		"status":      sess.Status,
-		"history_id":  sess.HistoryID,
-		"created_at":  sess.CreatedAt,
-		"quick_share": sess.QuickShare,
+		"user_id":        sess.UserID,
+		"file_name":      sess.FileName,
+		"target_path":    sess.TargetPath,
+		"temp_path":      sess.TempPath,
+		"total_size":     sess.TotalSize,
+		"chunk_size":     sess.ChunkSize,
+		"chunk_count":    sess.ChunkCount,
+		"merkle_root":    sess.MerkleRoot,
+		"file_hash":      sess.FileHash,
+		"leaves":         sess.Leaves,
+		"status":         sess.Status,
+		"history_id":     sess.HistoryID,
+		"created_at":     sess.CreatedAt,
+		"quick_share":    sess.QuickShare,
+		"streaming":      sess.Streaming,
+		"intervals":      sess.Intervals,
+		"received_bytes": sess.ReceivedBytes,
 	}
 	if err := s.rdb.HSet(ctx, metaKey(sess.ID), m).Err(); err != nil {
 		return err
@@ -274,22 +285,25 @@ func (s *UploadStore) Get(ctx context.Context, id string) (*Session, error) {
 func sessionFromMap(id string, m map[string]string) *Session {
 	atoi := func(k string) int64 { v, _ := strconv.ParseInt(m[k], 10, 64); return v }
 	return &Session{
-		ID:         id,
-		UserID:     uint(atoi("user_id")),
-		FileName:   m["file_name"],
-		TargetPath: m["target_path"],
-		TempPath:   m["temp_path"],
-		TotalSize:  atoi("total_size"),
-		ChunkSize:  atoi("chunk_size"),
-		ChunkCount: int(atoi("chunk_count")),
-		MerkleRoot: m["merkle_root"],
-		FileHash:   m["file_hash"],
-		Leaves:     m["leaves"],
-		Status:     m["status"],
-		HistoryID:  uint64(atoi("history_id")),
-		CreatedAt:  atoi("created_at"),
-		QuickShare: m["quick_share"] == "1",
-		ResultJSON: m["result_json"],
+		ID:            id,
+		UserID:        uint(atoi("user_id")),
+		FileName:      m["file_name"],
+		TargetPath:    m["target_path"],
+		TempPath:      m["temp_path"],
+		TotalSize:     atoi("total_size"),
+		ChunkSize:     atoi("chunk_size"),
+		ChunkCount:    int(atoi("chunk_count")),
+		MerkleRoot:    m["merkle_root"],
+		FileHash:      m["file_hash"],
+		Leaves:        m["leaves"],
+		Status:        m["status"],
+		HistoryID:     uint64(atoi("history_id")),
+		CreatedAt:     atoi("created_at"),
+		QuickShare:    m["quick_share"] == "1",
+		ResultJSON:    m["result_json"],
+		Streaming:     m["streaming"] == "1",
+		ReceivedBytes: atoi("received_bytes"),
+		Intervals:     m["intervals"],
 	}
 }
 
@@ -365,8 +379,37 @@ func (s *UploadStore) PersistBitmap(ctx context.Context, id string, bits []byte,
 	return err
 }
 
-// MissingChunks 从位图字节里扫出仍缺失的分片索引（[0,chunkCount) 中未置位的）。
-// 位序与 Redis SETBIT 一致：offset i 对应 byte i/8 的第 (7-i%8) 位（MSB-first）。
+// PersistStreamState 把流式接收器导出的【已接收区间】快照写回 Redis，并顺带续期元数据。
+// 只有收到 receiver 的 snapshot_ready / complete 前才调用（低频）。
+func (s *UploadStore) PersistStreamState(ctx context.Context, id, intervals string, received int64, ttl time.Duration) error {
+	pipe := s.rdb.Pipeline()
+	pipe.HSet(ctx, metaKey(id), "intervals", intervals, "received_bytes", received)
+	pipe.Expire(ctx, metaKey(id), ttl)
+	_, err := pipe.Exec(ctx)
+	if err == nil {
+		s.invalidate(id)
+	}
+	return err
+}
+
+// StreamState 读取流式会话的已接收区间快照（服务端重启后重建接收器用）。
+func (s *UploadStore) StreamState(ctx context.Context, id string) (intervals string, received int64, err error) {
+	m, err := s.rdb.HMGet(ctx, metaKey(id), "intervals", "received_bytes").Result()
+	if err != nil {
+		return "", 0, err
+	}
+	if len(m) > 0 {
+		intervals, _ = m[0].(string)
+	}
+	if len(m) > 1 {
+		if text, ok := m[1].(string); ok {
+			received, _ = strconv.ParseInt(text, 10, 64)
+		}
+	}
+	return intervals, received, nil
+}
+
+// MissingChunks 从位图字节里扫出仍缺失的分片索引（[0,chunkCount) 中未置位的）。// 位序与 Redis SETBIT 一致：offset i 对应 byte i/8 的第 (7-i%8) 位（MSB-first）。
 func MissingChunks(bitmap []byte, chunkCount int) []int {
 	missing := make([]int, 0)
 	for i := 0; i < chunkCount; i++ {

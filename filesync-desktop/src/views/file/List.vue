@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import {ref, onMounted} from "vue"
 import {getAvailableDisks} from "@/api/file/fileApi"
 import type {DiskInfo} from "@/api/file/fileTypes"
@@ -45,9 +45,9 @@ const handleOpenDisk = (disk: DiskInfo) => {
 
 // 2. 动态计算进度条颜色：快满的时候标红警告
 const getProgressColor = (percent: number) => {
-  if (percent > 90) return "#d03050" // 红色 (极度紧张)
-  if (percent > 70) return "#f0a020" // 橙色 (警告)
-  return "#18a058"                   // 绿色 (健康)
+  if (percent > 90) return "var(--color-error)" // 红色 (极度紧张)
+  if (percent > 70) return "var(--color-warning)" // 橙色 (警告)
+  return "var(--color-primary)"                   // 绿色 (健康)
 }
 </script>
 
@@ -137,7 +137,7 @@ const getProgressColor = (percent: number) => {
   margin: 0;
   font-size: 20px;
   font-weight: 600;
-  color: #333;
+  color: var(--color-text-primary);
 }
 
 /* 卡片样式优化 */
@@ -150,7 +150,7 @@ const getProgressColor = (percent: number) => {
 .disk-card.is-disabled {
   opacity: 0.55;
   filter: grayscale(0.8);
-  background-color: #f9f9f9;
+  background-color: var(--color-surface-secondary);
 }
 
 .disk-header {
@@ -178,7 +178,7 @@ const getProgressColor = (percent: number) => {
 .disk-path {
   font-size: 15px;
   font-weight: bold;
-  color: #333;
+  color: var(--color-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -189,7 +189,7 @@ const getProgressColor = (percent: number) => {
   min-width: 0;
   max-width: 45%;
   font-size: 12px;
-  color: #999;
+  color: var(--color-text-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -201,7 +201,7 @@ const getProgressColor = (percent: number) => {
 
 .disk-info {
   font-size: 13px;
-  color: #666;
+  color: var(--color-text-secondary);
   text-align: right;
   margin-bottom: 4px;
 }
@@ -209,8 +209,8 @@ const getProgressColor = (percent: number) => {
 /* 底部插槽样式 */
 :deep(.n-card__footer) {
   padding: 12px;
-  background-color: #fafafa;
-  border-top: 1px solid #f0f0f0;
+  background-color: var(--color-surface-secondary);
+  border-top: 1px solid var(--color-border);
   border-bottom-left-radius: 12px;
   border-bottom-right-radius: 12px;
 }
@@ -227,14 +227,14 @@ const getProgressColor = (percent: number) => {
 }
 
 .status-text.success {
-  color: #18a058;
+  color: var(--color-primary);
 }
 
 .status-text.error {
-  color: #d03050;
+  color: var(--color-error);
 }
 
 .status-text.warning {
-  color: #f0a020;
+  color: var(--color-warning);
 }
 </style>

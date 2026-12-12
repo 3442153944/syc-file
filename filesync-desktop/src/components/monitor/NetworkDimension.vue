@@ -1,9 +1,12 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 网络资源维度：发送/接收速率随时间变化。数据本来就在系统级历史里
 //（send_rate/recv_rate，1 分钟一份，见 history.go），只是之前没画出来。
 // 有 WS 实时推送（父组件的 useMonitor().network），走和 CPU/内存图一样的
 // 节流追加规则：简略模式 1 分钟一个点，最多留 1 天。
 import { ref, computed, onMounted, watch } from 'vue'
+import { getChartTheme, isDark } from '@/styles/theme'
+
+const chartTheme = computed(() => getChartTheme(isDark.value ? 'dark' : 'light'))
 import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
@@ -66,7 +69,7 @@ const option = computed(() => ({
     right: 0,
     itemWidth: 16,
     itemHeight: 2,
-    textStyle: { color: '#52514e', fontSize: 12 },
+    textStyle: { color: chartTheme.value.textColor, fontSize: 12 },
   },
   tooltip: {
     trigger: 'axis',
@@ -75,15 +78,15 @@ const option = computed(() => ({
   },
   xAxis: {
     type: 'time',
-    axisLine: { lineStyle: { color: '#c3c2b7' } },
-    axisLabel: { color: '#898781', fontSize: 11 },
+    axisLine: { lineStyle: { color: chartTheme.value.axisLineColor } },
+    axisLabel: { color: chartTheme.value.textTertiaryColor, fontSize: 11 },
     axisTick: { show: false },
   },
   yAxis: {
     type: 'value',
     min: 0,
-    axisLabel: { formatter: (v: number) => fmtRate(v), color: '#898781', fontSize: 11 },
-    splitLine: { lineStyle: { color: '#e1e0d9' } },
+    axisLabel: { formatter: (v: number) => fmtRate(v), color: chartTheme.value.textTertiaryColor, fontSize: 11 },
+    splitLine: { lineStyle: { color: chartTheme.value.splitLineColor } },
   },
   series: [
     {
@@ -91,18 +94,18 @@ const option = computed(() => ({
       type: 'line',
       data: points.value.map((p) => [p.t * 1000, Math.round(p.send_rate)]),
       showSymbol: false,
-      lineStyle: { width: 2, color: '#2a78d6' },
-      itemStyle: { color: '#2a78d6' },
-      areaStyle: { color: '#2a78d6', opacity: 0.1 },
+      lineStyle: { width: 2, color: chartTheme.value.colors.upload },
+      itemStyle: { color: chartTheme.value.colors.upload },
+      areaStyle: { color: chartTheme.value.colors.upload, opacity: 0.1 },
     },
     {
       name: '接收',
       type: 'line',
       data: points.value.map((p) => [p.t * 1000, Math.round(p.recv_rate)]),
       showSymbol: false,
-      lineStyle: { width: 2, color: '#eb6834' },
-      itemStyle: { color: '#eb6834' },
-      areaStyle: { color: '#eb6834', opacity: 0.1 },
+      lineStyle: { width: 2, color: chartTheme.value.colors.download },
+      itemStyle: { color: chartTheme.value.colors.download },
+      areaStyle: { color: chartTheme.value.colors.download, opacity: 0.1 },
     },
   ],
 }))

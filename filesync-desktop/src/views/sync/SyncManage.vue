@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 同步管理：创建同步文件夹、启动/停止同步引擎、查看状态与冲突待办。
 import {ref, onMounted, onUnmounted, computed, h} from 'vue'
 import {invoke, isTauri} from '@tauri-apps/api/core'
@@ -328,11 +328,11 @@ onUnmounted(() => {
   display: flex;
   gap: 24px;
   font-size: 13px;
-  color: #666;
+  color: var(--color-text-secondary);
 }
 
 .meta code {
-  background: #f5f5f5;
+  background: var(--color-border);
   padding: 1px 6px;
   border-radius: 4px;
 }
@@ -340,7 +340,7 @@ onUnmounted(() => {
 .lbl {
   display: inline-block;
   width: 64px;
-  color: #555;
+  color: var(--color-text-secondary);
   font-size: 13px;
 }
 
@@ -352,7 +352,7 @@ onUnmounted(() => {
 }
 
 .folder-row code {
-  background: #f5f5f5;
+  background: var(--color-border);
   padding: 1px 6px;
   border-radius: 4px;
 }

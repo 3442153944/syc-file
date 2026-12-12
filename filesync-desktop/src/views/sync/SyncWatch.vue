@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import {ref, onMounted, onUnmounted} from "vue"
 import {useMessage} from "naive-ui"
 import {invoke, isTauri} from "@tauri-apps/api/core"
@@ -187,20 +187,20 @@ onUnmounted(() => {
 }
 
 .top-card, .log-card {
-  background: white;
+  background: var(--color-surface);
   border-radius: 8px;
 }
 
 .section-label {
   font-size: 13px;
-  color: #666;
+  color: var(--color-text-secondary);
   margin-bottom: 6px;
 }
 
 .path-text {
   font-family: monospace;
   font-size: 13px;
-  color: #333;
+  color: var(--color-text-primary);
 }
 
 .log-list {
@@ -220,11 +220,11 @@ onUnmounted(() => {
 }
 
 .log-item:hover {
-  background: #f5f5f5;
+  background: var(--color-border);
 }
 
 .log-time {
-  color: #999;
+  color: var(--color-text-tertiary);
   white-space: nowrap;
   min-width: 80px;
 }
@@ -236,12 +236,12 @@ onUnmounted(() => {
 
 .log-path {
   font-family: monospace;
-  color: #333;
+  color: var(--color-text-primary);
   word-break: break-all;
 }
 
 .log-count {
   font-size: 12px;
-  color: #999;
+  color: var(--color-text-tertiary);
 }
 </style>

@@ -111,7 +111,7 @@ fn c_abi_accept_result_bitmap_and_error_codes() {
     let id = cstr(session.id());
     let path = cstr(temp.path().to_str().unwrap());
 
-    assert_eq!(fc_abi_version(), 5);
+    assert_eq!(fc_abi_version(), 6);
     // open：首次 1，重复 0，非法参数 FC_ERR_ARG
     assert_eq!(
         sys_core::fc_receiver_open(

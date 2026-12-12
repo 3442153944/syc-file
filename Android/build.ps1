@@ -8,18 +8,18 @@
   refreshes PATH, locates/validates the NDK, checks cargo/cargo-ndk and rustup targets,
   runs "cargo ndk ... build --release [--offline]", verifies every libsync_core_jni.so
   (size + SHA256), then runs gradle-local.ps1 unless -NativeOnly.
-  Options: -Tasks (gradle tasks, default :app:assembleDebug, array or comma separated),
+  Options: -Tasks (gradle tasks, default :app:assembleRelease, array or comma separated),
   -NativeOnly (JNI only, stop before Gradle), -Online (allow network; default offline),
   -Targets (ABIs, default arm64-v8a,x86_64); extra positional args are passed to Gradle.
   Example: powershell -NoProfile -File Android/build.ps1 -NativeOnly
-           powershell -NoProfile -File Android/build.ps1 -Tasks ':app:testDebugUnitTest,:app:assembleDebug' --offline
+           powershell -NoProfile -File Android/build.ps1 -Tasks ':app:assembleDebug'
 #>
 [CmdletBinding()]
 param(
     [Parameter(Position = 0, ValueFromRemainingArguments = $true)]
     [string[]]$GradleArguments,
     [Parameter()]
-    [string[]]$Tasks = @(':app:assembleDebug'),
+    [string[]]$Tasks = @(':app:assembleRelease'),
     [Parameter()]
     [switch]$NativeOnly,
     [Parameter()]
@@ -240,6 +240,43 @@ function Show-ApkArtifacts {
     }
 }
 
+# Release APK must be signed by the cert used for App 备案 (same as F:\apks\app-release.apk).
+function Assert-ReleaseApkSigned {
+    $apk = Join-Path $AndroidRoot 'app\build\outputs\apk\release\app-release.apk'
+    if (-not (Test-Path -LiteralPath $apk)) {
+        Fail "Release APK not found: $apk (did :app:assembleRelease run?)"
+    }
+    $apksigner = $null
+    foreach ($sdkRoot in (Get-SdkRoots)) {
+        $buildToolsRoot = Join-Path $sdkRoot 'build-tools'
+        if (-not (Test-Path -LiteralPath $buildToolsRoot)) { continue }
+        $versions = @(Get-ChildItem -LiteralPath $buildToolsRoot -Directory -ErrorAction SilentlyContinue |
+            Sort-Object -Property { try { [version]$_.Name } catch { [version]'0.0' } } -Descending)
+        foreach ($version in $versions) {
+            $candidate = Join-Path $version.FullName 'apksigner.bat'
+            if (Test-Path -LiteralPath $candidate) { $apksigner = $candidate; break }
+        }
+        if ($apksigner) { break }
+    }
+    if (-not $apksigner) { Fail 'apksigner not found. Install Android SDK build-tools or set ANDROID_HOME/ANDROID_SDK_ROOT.' }
+
+    $output = Invoke-Probe $apksigner @('verify', '--print-certs', $apk)
+    Write-Detail $output.Output
+    if ($output.ExitCode -ne 0 -or $output.Output -match 'DOES NOT VERIFY') {
+        Fail "Release APK signature verification failed: $apk"
+    }
+    if ($output.Output -notmatch 'certificate MD5 digest:\s*([0-9a-fA-F]+)') {
+        Fail "Release APK has no signer certificate: $apk"
+    }
+    $actualMd5 = $Matches[1].ToLowerInvariant()
+    $expectedMd5 = '19db519c60adc913dc809a3eb35e693f'
+    if ($actualMd5 -ne $expectedMd5) {
+        Fail (("Release APK is signed by the wrong certificate: MD5={0}, expected {1}. " +
+            "Check Android/keystore.properties and Android/APP-SIGNING-CERT.md.") -f $actualMd5, $expectedMd5)
+    }
+    Write-Result "Release APK signed OK: $apk (cert MD5 $actualMd5)"
+}
+
 function Invoke-GradleBuild {
     if (-not (Test-Path -LiteralPath $GradleLocal)) { Fail "Missing Gradle entry point: $GradleLocal" }
     if (-not (Test-Path -LiteralPath (Join-Path $AndroidRoot 'gradlew.bat'))) {
@@ -248,6 +285,14 @@ function Invoke-GradleBuild {
     $gradleArgs = New-Object 'System.Collections.Generic.List[string]'
     foreach ($task in $Tasks) { $gradleArgs.Add($task) }
     if ($GradleArguments) { foreach ($item in $GradleArguments) { $gradleArgs.Add($item) } }
+    $wantsRelease = @($gradleArgs | Where-Object { $_ -match '(?i)(assemble|bundle).*release' }).Count -gt 0
+    if ($wantsRelease) {
+        $keystoreProperties = Join-Path $AndroidRoot 'keystore.properties'
+        if (-not (Test-Path -LiteralPath $keystoreProperties)) {
+            Fail ("Release build requires Android/keystore.properties (storeFile/storePassword/keyAlias/keyPassword). " +
+                "Create it locally (it is gitignored); see Android/APP-SIGNING-CERT.md.")
+        }
+    }
     # gradle-local.ps1 calls exit; run it in its own process to keep the exit code isolated.
     $hostExe = (Get-Process -Id $PID).Path
     Write-Step "gradle $($gradleArgs -join ' ')"
@@ -256,6 +301,7 @@ function Invoke-GradleBuild {
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) { Fail "Gradle build failed (exit $exitCode). Fix the Gradle errors printed above." }
     Show-ApkArtifacts
+    if ($wantsRelease) { Assert-ReleaseApkSigned }
 }
 
 function Invoke-AndroidBuild {

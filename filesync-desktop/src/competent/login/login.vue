@@ -1,4 +1,4 @@
-<!-- login.vue -->
+﻿<!-- login.vue -->
 <script setup lang="ts">
 import {ref, computed} from 'vue'
 import {useRouter} from 'vue-router'
@@ -220,7 +220,7 @@ const handleResetPassword = () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, var(--color-primary-suppl) 0%, var(--color-primary) 100%);
   position: relative;
   overflow: hidden;
 }
@@ -230,7 +230,7 @@ const handleResetPassword = () => {
   position: absolute;
   width: 200%;
   height: 200%;
-  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.1) 1px, transparent 1px);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--color-on-primary) 10%, transparent) 1px, transparent 1px);
   background-size: 50px 50px;
   animation: moveBackground 20s linear infinite;
 }
@@ -249,14 +249,14 @@ const handleResetPassword = () => {
   top: 16px;
   right: 20px;
   z-index: 2;
-  background: rgba(255, 255, 255, 0.9);
+  background: color-mix(in srgb, var(--color-surface) 90%, transparent);
   border-radius: 8px;
   backdrop-filter: blur(6px);
 }
 
 .login-container {
   width: 420px;
-  background: rgba(255, 255, 255, 0.95);
+  background: color-mix(in srgb, var(--color-on-primary) 95%, transparent);
   backdrop-filter: blur(10px);
   border-radius: 16px;
   padding: 40px;
@@ -273,13 +273,13 @@ const handleResetPassword = () => {
 .login-header h1 {
   font-size: 28px;
   font-weight: 600;
-  color: #333;
+  color: var(--color-text-primary);
   margin: 0 0 8px 0;
 }
 
 .login-header p {
   font-size: 14px;
-  color: #666;
+  color: var(--color-text-secondary);
   margin: 0;
 }
 
@@ -302,12 +302,12 @@ const handleResetPassword = () => {
   text-align: center;
   margin-top: 24px;
   padding-top: 16px;
-  border-top: 1px solid #eee;
+  border-top: 1px solid var(--color-border);
 }
 
 .login-footer p {
   font-size: 12px;
-  color: #999;
+  color: var(--color-text-tertiary);
   margin: 0;
 }
 </style>

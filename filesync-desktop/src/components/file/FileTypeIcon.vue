@@ -1,6 +1,7 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, type Component } from 'vue'
 import { NIcon } from 'naive-ui'
+import { fileTypeColors } from '@/styles/theme'
 import {
   Cube,
   Database,
@@ -25,23 +26,23 @@ const props = withDefaults(defineProps<{ name: string; size?: number }>(), { siz
 
 type IconStyle = { icon: Component; color: string }
 
-const image: IconStyle = { icon: FileImage, color: '#18a058' }
-const video: IconStyle = { icon: FileVideo, color: '#7c3aed' }
-const audio: IconStyle = { icon: FileAudio, color: '#f0a020' }
-const pdf: IconStyle = { icon: FilePdf, color: '#d03050' }
-const word: IconStyle = { icon: FileWord, color: '#2f6feb' }
-const excel: IconStyle = { icon: FileExcel, color: '#18a058' }
-const csv: IconStyle = { icon: FileCsv, color: '#0f766e' }
-const powerpoint: IconStyle = { icon: FilePowerpoint, color: '#e8792b' }
-const archive: IconStyle = { icon: FileArchive, color: '#c08a2e' }
-const code: IconStyle = { icon: FileCode, color: '#2080a0' }
-const text: IconStyle = { icon: FileAlt, color: '#6b7280' }
-const executable: IconStyle = { icon: Cog, color: '#9b2c2c' }
-const signature: IconStyle = { icon: FileSignature, color: '#d03050' }
-const font: IconStyle = { icon: Font, color: '#7c3aed' }
-const database: IconStyle = { icon: Database, color: '#0f766e' }
-const model: IconStyle = { icon: Cube, color: '#8b5cf6' }
-const fallback: IconStyle = { icon: FileIcon, color: '#8a8f99' }
+const image: IconStyle = { icon: FileImage, color: 'var(--color-primary)' }
+const video: IconStyle = { icon: FileVideo, color: fileTypeColors.video }
+const audio: IconStyle = { icon: FileAudio, color: 'var(--color-warning)' }
+const pdf: IconStyle = { icon: FilePdf, color: 'var(--color-error)' }
+const word: IconStyle = { icon: FileWord, color: fileTypeColors.word }
+const excel: IconStyle = { icon: FileExcel, color: 'var(--color-primary)' }
+const csv: IconStyle = { icon: FileCsv, color: fileTypeColors.csv }
+const powerpoint: IconStyle = { icon: FilePowerpoint, color: fileTypeColors.powerpoint }
+const archive: IconStyle = { icon: FileArchive, color: fileTypeColors.archive }
+const code: IconStyle = { icon: FileCode, color: fileTypeColors.code }
+const text: IconStyle = { icon: FileAlt, color: fileTypeColors.text }
+const executable: IconStyle = { icon: Cog, color: fileTypeColors.executable }
+const signature: IconStyle = { icon: FileSignature, color: 'var(--color-error)' }
+const font: IconStyle = { icon: Font, color: fileTypeColors.video }
+const database: IconStyle = { icon: Database, color: fileTypeColors.csv }
+const model: IconStyle = { icon: Cube, color: fileTypeColors.model }
+const fallback: IconStyle = { icon: FileIcon, color: fileTypeColors.fallback }
 
 const groups: Array<[IconStyle, string[]]> = [
   [image, ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'tif', 'tiff', 'svg', 'ico', 'avif', 'heic', 'heif', 'raw']],

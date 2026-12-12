@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 进程维度：概览 = 当前 Top-N 进程表 + 按进程拆开的 CPU/内存堆叠趋势图（简略模式，1 分钟
 // 一个点，其余通过 WS 收到的帧直接丢弃，最多留 1 天，见 utils/liveSeries）。
 // 进程数据复用父组件已有的监控 WS 推送（见 useMonitor 的 processes 字段），
@@ -11,6 +11,9 @@
 // 峰值稳定出现但看不出元凶，得点进单个进程一个个翻。点堆叠图上任意时间点，下方
 // 表格会切成那一刻的 Top-N 快照（数据本来就存着，只是以前没有入口展示）。
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { getChartTheme, isDark } from '@/styles/theme'
+
+const chartTheme = computed(() => getChartTheme(isDark.value ? 'dark' : 'light'))
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
@@ -246,8 +249,8 @@ function buildStackedSeries(points: TrendPoint[], metric: 'cpu_percent' | 'mem_p
       areaStyle: {},
       showSymbol: false,
       lineStyle: { width: 1 },
-      itemStyle: { color: '#b8b6ad' },
-      color: '#b8b6ad',
+      itemStyle: { color: chartTheme.value.axisLineColor },
+      color: chartTheme.value.axisLineColor,
       data: otherData,
     })
   }
@@ -318,8 +321,8 @@ function buildMemStackedSeries(points: TrendPoint[]): any[] {
       areaStyle: {},
       showSymbol: false,
       lineStyle: { width: 1 },
-      itemStyle: { color: '#b8b6ad' },
-      color: '#b8b6ad',
+      itemStyle: { color: chartTheme.value.axisLineColor },
+      color: chartTheme.value.axisLineColor,
       data: otherData,
     })
   }
@@ -334,21 +337,21 @@ function stackedOption(series: any[], tooltip: Record<string, unknown>) {
     backgroundColor: 'transparent',
     textStyle: { fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif' },
     grid: { left: 44, right: 16, top: 28, bottom: 28 },
-    legend: { top: 0, right: 0, itemWidth: 12, itemHeight: 2, textStyle: { color: '#52514e', fontSize: 11 } },
+    legend: { top: 0, right: 0, itemWidth: 12, itemHeight: 2, textStyle: { color: chartTheme.value.textColor, fontSize: 11 } },
     // appendToBody：tooltip 默认挂在图表容器内，NCard 内容区有 overflow 裁剪时
     // 悬浮层刚探出卡片边界就被切掉。挂到 body 上去，不受任何祖先的 overflow/层叠上下文影响。
     tooltip: { trigger: 'axis', axisPointer: { type: 'line' }, appendToBody: true, ...tooltip },
     xAxis: {
       type: 'time',
-      axisLine: { lineStyle: { color: '#c3c2b7' } },
-      axisLabel: { color: '#898781', fontSize: 11 },
+      axisLine: { lineStyle: { color: chartTheme.value.axisLineColor } },
+      axisLabel: { color: chartTheme.value.textTertiaryColor, fontSize: 11 },
       axisTick: { show: false },
     },
     yAxis: {
       type: 'value',
       min: 0,
-      axisLabel: { formatter: '{value}%', color: '#898781', fontSize: 11 },
-      splitLine: { lineStyle: { color: '#e1e0d9' } },
+      axisLabel: { formatter: '{value}%', color: chartTheme.value.textTertiaryColor, fontSize: 11 },
+      splitLine: { lineStyle: { color: chartTheme.value.splitLineColor } },
     },
     series,
   }
@@ -388,20 +391,20 @@ const detailOption = computed(() => {
     backgroundColor: 'transparent',
     textStyle: { fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif' },
     grid: { left: 44, right: 16, top: 36, bottom: 28 },
-    legend: { top: 0, right: 0, itemWidth: 16, itemHeight: 2, textStyle: { color: '#52514e', fontSize: 12 } },
+    legend: { top: 0, right: 0, itemWidth: 16, itemHeight: 2, textStyle: { color: chartTheme.value.textColor, fontSize: 12 } },
     tooltip: { trigger: 'axis', axisPointer: { type: 'line' }, appendToBody: true },
     xAxis: {
       type: 'time',
-      axisLine: { lineStyle: { color: '#c3c2b7' } },
-      axisLabel: { color: '#898781', fontSize: 11 },
+      axisLine: { lineStyle: { color: chartTheme.value.axisLineColor } },
+      axisLabel: { color: chartTheme.value.textTertiaryColor, fontSize: 11 },
       axisTick: { show: false },
     },
     yAxis: {
       type: 'value',
       min: 0,
       max: 100,
-      axisLabel: { formatter: '{value}%', color: '#898781', fontSize: 11 },
-      splitLine: { lineStyle: { color: '#e1e0d9' } },
+      axisLabel: { formatter: '{value}%', color: chartTheme.value.textTertiaryColor, fontSize: 11 },
+      splitLine: { lineStyle: { color: chartTheme.value.splitLineColor } },
     },
     series: [
       {
@@ -409,16 +412,16 @@ const detailOption = computed(() => {
         type: 'line',
         data: points.map((p) => [p.t * 1000, Number(p.cpu_percent.toFixed(1))]),
         showSymbol: false,
-        lineStyle: { width: 2, color: '#2a78d6' },
-        itemStyle: { color: '#2a78d6' },
+        lineStyle: { width: 2, color: chartTheme.value.colors.cpu },
+        itemStyle: { color: chartTheme.value.colors.cpu },
       },
       {
         name: '内存 %',
         type: 'line',
         data: points.map((p) => [p.t * 1000, Number(p.mem_percent.toFixed(1))]),
         showSymbol: false,
-        lineStyle: { width: 2, color: '#eb6834' },
-        itemStyle: { color: '#eb6834' },
+        lineStyle: { width: 2, color: chartTheme.value.colors.memory },
+        itemStyle: { color: chartTheme.value.colors.memory },
       },
     ],
   }

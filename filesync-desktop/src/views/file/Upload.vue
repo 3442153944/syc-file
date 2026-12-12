@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { isTauri } from '@tauri-apps/api/core'
@@ -85,10 +85,10 @@ onMounted(async () => { await store.ensureMirror(); await loadSpace() })
     <input ref="input" type="file" multiple hidden @change="browserFiles" />
     <n-tabs type="line" @update:value="loadSpace">
       <n-tab-pane name="mine" tab="我的上传空间">
-        <n-space vertical :size="16">
-          <n-alert v-if="loadError" type="error">{{ loadError }}</n-alert>
-          <n-alert v-else-if="!space && !loading" type="info">尚未分配上传空间，请联系系统管理员。{{ isSuper ? '可在“空间管理”中为账号分配空间。' : '' }}</n-alert>
-          <upload-space-status v-if="space" :space="space" :loading="loading" @browse="browse" @refresh="loadSpace" />
+        <div class="space-grid">
+          <n-alert v-if="loadError" class="space-span" type="error">{{ loadError }}</n-alert>
+          <n-alert v-else-if="!space && !loading" class="space-span" type="info">尚未分配上传空间，请联系系统管理员。{{ isSuper ? '可在“空间管理”中为账号分配空间。' : '' }}</n-alert>
+          <upload-space-status v-if="space" class="space-span" :space="space" :loading="loading" @browse="browse" @refresh="loadSpace" />
           <n-card title="上传文件" size="small">
             <n-space vertical>
               <span v-if="space">默认上传目录：{{ space.default_path || space.path }}</span>
@@ -106,7 +106,7 @@ onMounted(async () => { await store.ensureMirror(); await loadSpace() })
             <n-empty v-if="!tasks.length" description="暂无上传任务" />
             <div v-for="task in tasks" :key="task.id" class="task">
               <n-space justify="space-between"><span class="filename">{{ task.name }}</span><n-tag>{{ statusText[task.status] }}</n-tag></n-space>
-              <n-progress type="line" :percentage="task.total ? Math.min(100, Math.round(task.sent / task.total * 100)) : 0" :processing="task.status === 'uploading'" />
+              <n-progress type="line" :height="6" :percentage="task.total ? Math.min(100, Math.round(task.sent / task.total * 100)) : 0" :processing="task.status === 'uploading'" />
               <n-space justify="space-between"><span>{{ formatBytes(task.sent) }} / {{ formatBytes(task.total) }} · {{ formatSpeed(task.speed) }}</span>
                 <n-space v-if="desktop">
                   <n-button v-if="task.status === 'uploading'" size="small" @click="control(task.id, 'pause')">暂停</n-button>
@@ -117,7 +117,7 @@ onMounted(async () => { await store.ensureMirror(); await loadSpace() })
               <div v-if="task.error" class="error">{{ task.error }}</div>
             </div>
           </n-card>
-        </n-space>
+        </div>
       </n-tab-pane>
       <n-tab-pane v-if="canAllocate" name="admin" :tab="isSuper ? '空间管理' : '下级空间分配'"><upload-space-admin :can-configure-pools="isSuper" /></n-tab-pane>
     </n-tabs>
@@ -125,9 +125,18 @@ onMounted(async () => { await store.ensureMirror(); await loadSpace() })
 </template>
 
 <style scoped>
-.upload-page { padding: 16px; max-width: 1200px; margin: 0 auto; }
+.upload-page { padding: 24px; box-sizing: border-box; }
+
+.space-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+
+.space-grid > .space-span { grid-column: 1 / -1; }
+
+@media (max-width: 1100px) {
+  .space-grid { grid-template-columns: 1fr; }
+  .space-grid > .space-span { grid-column: auto; }
+}
 .queue-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; }
 .filename { overflow-wrap: anywhere; min-width: 0; }
-.error { color: var(--n-error-color, #d03050); font-size: 12px; overflow-wrap: anywhere; }
-.task { padding: 12px 0; border-bottom: 1px solid rgba(128,128,128,.15); }
+.error { color: var(--n-error-color, var(--color-error)); font-size: 12px; overflow-wrap: anywhere; }
+.task { padding: 12px 0; border-bottom: 1px solid var(--color-border); }
 </style>

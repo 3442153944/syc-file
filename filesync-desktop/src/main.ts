@@ -6,8 +6,11 @@ import App from "./App.vue";
 import {pinia} from "./store/useStore.ts";
 import {router} from "./router/useRouter.ts"
 import naive from 'naive-ui'
+import { setupTheme } from './styles/theme'
 import {initNet} from "./api/net"
 import {initDeviceId} from "./api/platform"
+
+setupTheme()
 
 const app = createApp(App);
 app.use(naive)

@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import {onMounted, onBeforeUnmount, ref, computed} from "vue"
 import {useRouter, useRoute} from "vue-router"
 import {useLogin} from "./login/login.ts"
@@ -19,8 +19,12 @@ import {
   Upload as UploadIcon,
   Download as DownloadIcon,
   Copy as FilesIcon,
+  Sun as SunIcon,
+  Moon as MoonIcon,
 } from '@vicons/fa'
 import NodeSwitcher from '@/components/NodeSwitcher.vue'
+import SystemSettings from '@/components/SystemSettings.vue'
+import { isDark, setThemePreference } from '@/styles/theme'
 
 const router = useRouter()
 const route = useRoute() // 引入 route 用于菜单高亮
@@ -32,6 +36,11 @@ const userInfo = ref<any>(null)
 const userAvatar = computed(() => avatarUrl(userInfo.value?.avatar))
 // 节点面板挂在 NodeSwitcher 内部（登录页也要用），齿轮图标通过 ref 复用它
 const nodeSwitcher = ref<InstanceType<typeof NodeSwitcher> | null>(null)
+const showSystemSettings = ref(false)
+
+function toggleTheme() {
+  setThemePreference(isDark.value ? 'light' : 'dark')
+}
 
 // 2. 菜单来自服务器下发的路由表（store/useRouteStore → router/dynamic.buildMenu），按级别 / 授权已过滤
 const mapMenus = (nodes: MenuNode[]): MenuOption[] => {
@@ -152,6 +161,7 @@ const handleMenuClick = (key: string) => {
       <div class="header-right">
         <!-- 网络节点指示器：小圆点显示当前节点通不通，点开可直接切换 -->
         <NodeSwitcher ref="nodeSwitcher"/>
+      <SystemSettings :show="showSystemSettings" @close="showSystemSettings = false"/>
         <div class="transfer-indicator" @click="goTransfers" title="传输列表">
           <n-badge :value="ind.count" :max="99" :show="ind.count > 0" type="error">
             <!-- 同步中：转圈 -->
@@ -172,6 +182,12 @@ const handleMenuClick = (key: string) => {
             </n-icon>
           </n-badge>
         </div>
+        <div class="theme-toggle" @click="toggleTheme" :title="isDark ? '切换浅色模式' : '切换深色模式'">
+          <span class="theme-icon" :class="{ 'is-dark': isDark }">
+            <n-icon :size="18" class="theme-icon-sun" color="var(--color-text-secondary)"><SunIcon/></n-icon>
+            <n-icon :size="18" class="theme-icon-moon" color="var(--color-text-secondary)"><MoonIcon/></n-icon>
+          </span>
+        </div>
         <n-dropdown trigger="click" :options="userDropdownOptions" @select="handleUserDropdown">
           <div class="user-area">
             <n-avatar :size="28" round :src="userAvatar" v-if="userInfo">
@@ -185,8 +201,8 @@ const handleMenuClick = (key: string) => {
             <n-tag v-if="userInfo && userInfo.level === 0" size="small" type="warning">访客</n-tag>
           </div>
         </n-dropdown>
-        <div class="settings-icon" v-if="isTauri()" @click="nodeSwitcher?.open()" title="网络节点设置">
-          <n-icon :size="18" color="#666" style="cursor:pointer">
+        <div class="settings-icon" v-if="isTauri()" @click="showSystemSettings = true" title="系统设置">
+          <n-icon :size="18" color="var(--color-text-secondary)" style="cursor:pointer">
             <CogIcon/>
           </n-icon>
         </div>
@@ -209,8 +225,8 @@ const handleMenuClick = (key: string) => {
 
 .header {
   height: 60px;
-  background: white;
-  border-bottom: 1px solid #e8e8e8;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -236,7 +252,7 @@ const handleMenuClick = (key: string) => {
   flex-shrink: 0;
   font-size: 20px;
   font-weight: bold;
-  color: #1890ff; /* 后续你可以用 Naive UI 的主题变量替换这里的硬编码颜色 */
+  color: var(--color-primary); /* 后续你可以用 Naive UI 的主题变量替换这里的硬编码颜色 */
   display: flex;
   align-items: center;
   justify-content: center;
@@ -257,6 +273,58 @@ const handleMenuClick = (key: string) => {
   flex-shrink: 0;
 }
 
+.theme-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.theme-toggle:hover {
+  background-color: var(--color-surface-secondary);
+}
+
+/* 日月切换：两个图标叠放，用旋转 + 缩放 + 透明度做形变过渡 */
+.theme-icon {
+  position: relative;
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+}
+
+.theme-icon > .n-icon {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.35s cubic-bezier(0.34, 1.3, 0.64, 1), opacity 0.25s ease;
+}
+
+.theme-icon-sun {
+  transform: rotate(0deg) scale(1);
+  opacity: 1;
+}
+
+.theme-icon-moon {
+  transform: rotate(-100deg) scale(0.3);
+  opacity: 0;
+}
+
+.theme-icon.is-dark .theme-icon-sun {
+  transform: rotate(100deg) scale(0.3);
+  opacity: 0;
+}
+
+.theme-icon.is-dark .theme-icon-moon {
+  transform: rotate(0deg) scale(1);
+  opacity: 1;
+}
+
 .transfer-indicator {
   display: flex;
   align-items: center;
@@ -269,23 +337,23 @@ const handleMenuClick = (key: string) => {
 }
 
 .transfer-indicator:hover {
-  background-color: #f0f2f5;
+  background-color: var(--color-surface-secondary);
 }
 
 .ind-idle {
-  color: #909399;
+  color: var(--color-text-tertiary);
 }
 
 .ind-upload {
-  color: #e6a23c;
+  color: var(--color-warning);
 }
 
 .ind-download {
-  color: #409eff;
+  color: var(--color-primary);
 }
 
 .ind-sync {
-  color: #67c23a;
+  color: var(--color-success);
 }
 
 @keyframes spin {
@@ -302,7 +370,7 @@ const handleMenuClick = (key: string) => {
 }
 
 .username {
-  color: #666;
+  color: var(--color-text-secondary);
   font-size: 14px;
   max-width: 120px;
   overflow: hidden;
@@ -338,12 +406,12 @@ const handleMenuClick = (key: string) => {
 }
 
 .user-area:hover {
-  background-color: #f0f2f5;
+  background-color: var(--color-surface-secondary);
 }
 
 .content {
   flex: 1;
-  background: #f0f2f5;
+  background: var(--color-surface-secondary);
   padding: 20px;
   overflow: auto;
 }

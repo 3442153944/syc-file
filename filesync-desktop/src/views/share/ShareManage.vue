@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { h, onMounted, ref } from "vue"
+import { h, computed, onMounted, ref } from "vue"
 import { NButton, NSpace, NTag, useDialog, useMessage } from "naive-ui"
 import type { DataTableColumns } from "naive-ui"
 import { isTauri } from "@tauri-apps/api/core"
+import { DataPage, DataTable } from "@/components/base"
 import { listShareLinks, revokeShareLink } from "@/api/file/fileApi"
 import { getServerUrl } from "@/api/platform"
 import { copyText } from "@/utils/clipboard"
@@ -32,10 +33,22 @@ const fetchList = async () => {
 
 onMounted(fetchList)
 
-const onPageChange = (p: number) => {
-  pageNum.value = p
-  fetchList()
-}
+// 统一表格分页：服务端分页（remote），DataTable 只负责展示。
+const pagination = computed(() => ({
+  page: pageNum.value,
+  pageSize: pageSize.value,
+  itemCount: total.value,
+  pageSizes: [10, 20, 50],
+  onUpdatePage: (p: number) => {
+    pageNum.value = p
+    fetchList()
+  },
+  onUpdatePageSize: (s: number) => {
+    pageSize.value = s
+    pageNum.value = 1
+    fetchList()
+  },
+}))
 
 const buildShareUrl = (row: ShareLinkItem) => {
   const base = isTauri() ? getServerUrl().replace(/\/+$/, "") : window.location.origin
@@ -125,53 +138,18 @@ const columns: DataTableColumns<ShareLinkItem> = [
 </script>
 
 <template>
-  <div class="share-manage-container">
-    <div class="toolbar">
-      <n-space align="center" justify="space-between">
-        <div class="title">分享管理</div>
-        <n-button size="small" @click="fetchList">刷新</n-button>
-      </n-space>
-    </div>
+  <data-page title="分享管理" subtitle="已创建的分享链接与有效期" :loading="loading">
+    <template #actions>
+      <n-button size="small" @click="fetchList">刷新</n-button>
+    </template>
 
-    <div class="table-wrapper">
-      <n-data-table
-          :columns="columns"
-          :data="list"
-          :loading="loading"
-          :row-key="(row: ShareLinkItem) => row.id"
-          :bordered="false"
-          :striped="true"
-          size="small"
-      >
-        <template #empty>
-          <n-empty description="还没有创建过分享链接" />
-        </template>
-      </n-data-table>
-    </div>
-
-    <div class="pagination-wrapper">
-      <n-pagination
-          v-model:page="pageNum"
-          :page-size="pageSize"
-          :item-count="total"
-          @update:page="onPageChange"
-      />
-    </div>
-  </div>
+    <data-table
+      :columns="columns"
+      :data="list"
+      :row-key="(row: ShareLinkItem) => row.id"
+      :pagination="pagination"
+      remote
+      empty-text="还没有创建过分享链接"
+    />
+  </data-page>
 </template>
-
-<style scoped>
-.share-manage-container {
-  padding: 16px;
-  background-color: #fff;
-  border-radius: 8px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.05);
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-.toolbar { margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #f0f0f0; }
-.title { font-size: 16px; font-weight: bold; color: #303133; }
-.table-wrapper { flex: 1; overflow: auto; }
-.pagination-wrapper { margin-top: 16px; display: flex; justify-content: flex-end; }
-</style>

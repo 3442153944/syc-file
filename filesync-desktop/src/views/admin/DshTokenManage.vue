@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // DSH 访问令牌：管理员一键生成一次性短链 / 长期 token，供 Web、PC、移动端登录 DSH。
 //
 // 令牌明文只在创建时返回一次；兑换入口由 nginx 把 /dsh/auth 反代到后端。
@@ -117,7 +117,7 @@ async function copy(text: string) {
 const columns: DataTableColumns<DshToken> = [
   {
     title: '备注', key: 'label', minWidth: 140,
-    render: (r) => r.label || h('span', {style: 'color:#999'}, '未填写'),
+    render: (r) => r.label || h('span', {style: 'color:var(--color-text-tertiary)'}, '未填写'),
   },
   {
     title: '类型', key: 'kind', width: 110,
@@ -134,7 +134,7 @@ const columns: DataTableColumns<DshToken> = [
     title: '操作', key: 'actions', width: 90,
     render: (r) => r.status === 'active' || r.status === 'used'
       ? h(NButton, {size: 'tiny', quaternary: true, type: 'error', onClick: () => confirmRevoke(r)}, () => '吊销')
-      : h('span', {style: 'color:#bbb'}, '—'),
+      : h('span', {style: 'color:var(--color-text-tertiary)'}, '—'),
   },
 ]
 
@@ -232,8 +232,8 @@ onMounted(fetchList)
 .dsh-token-page { padding: 4px 2px; }
 .page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 12px; }
 .page-head h2 { margin: 0 0 4px; font-size: 18px; }
-.hint { color: #888; font-size: 12px; margin: 0; line-height: 1.6; }
+.hint { color: var(--color-text-tertiary); font-size: 12px; margin: 0; line-height: 1.6; }
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
-.label { font-size: 12px; color: #888; margin-bottom: 6px; }
+.label { font-size: 12px; color: var(--color-text-tertiary); margin-bottom: 6px; }
 .link-row { display: flex; gap: 8px; margin-bottom: 8px; }
 </style>

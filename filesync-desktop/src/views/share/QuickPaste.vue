@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import {ref, computed, onMounted, onUnmounted, nextTick} from 'vue'
 import {isTauri} from '@tauri-apps/api/core'
 import {getCurrentWindow} from '@tauri-apps/api/window'
@@ -85,13 +85,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 </template>
 
 <style scoped>
-.quick-paste-container {height: 100%; box-sizing: border-box; overflow-y: auto; padding: 16px; background: var(--n-color, #fff); outline: none;}
-.paste-target {text-align: center; border: 2px dashed #d0d5db; border-radius: 8px; padding: 16px; margin-bottom: 14px;}
+.quick-paste-container {height: 100%; box-sizing: border-box; overflow-y: auto; padding: 16px; background: var(--n-color, var(--color-surface)); outline: none;}
+.paste-target {text-align: center; border: 2px dashed var(--color-border-strong); border-radius: 8px; padding: 16px; margin-bottom: 14px;}
 .tasks {display: flex; flex-direction: column; gap: 10px; margin-top: 10px;}
-.task {border: 1px solid #e0e0e6; border-radius: 6px; padding: 12px;}
+.task {border: 1px solid var(--color-border); border-radius: 6px; padding: 12px;}
 .name {max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
-.sub, .empty {font-size: 12px; color: #808080; margin-top: 6px;}
-.error {color: #d03050; word-break: break-word;}
+.sub, .empty {font-size: 12px; color: var(--color-text-tertiary); margin-top: 6px;}
+.error {color: var(--color-error); word-break: break-word;}
 .url {font-size: 12px; word-break: break-all; margin-top: 6px;}
 .actions {margin-top: 8px;}
 </style>

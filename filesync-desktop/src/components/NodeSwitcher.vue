@@ -11,8 +11,9 @@
  * 面板（ServerSettings）由这个组件自己挂，所以登录页只要放一个 <NodeSwitcher/> 就齐活；
  * 原生菜单栏的「网络节点设置…」会发 open-network-settings 事件，这里接住并弹面板。
  */
-import {computed, onMounted, onBeforeUnmount, ref} from 'vue'
-import {NDropdown, NTag, useMessage} from 'naive-ui'
+import {computed, h, onMounted, onBeforeUnmount, ref} from 'vue'
+import {NDropdown, NIcon, NTag, useMessage} from 'naive-ui'
+import { Circle } from '@vicons/fa'
 import type {DropdownOption} from 'naive-ui'
 import {isTauri} from '@tauri-apps/api/core'
 import {netState, probeAll, switchNode, healthOf} from '@/api/net'
@@ -80,11 +81,17 @@ const tooltip = computed(() => {
 
 const options = computed<DropdownOption[]>(() => {
   const nodeItems: DropdownOption[] = netState.nodes.map(n => {
-    const h = healthOf(n.id)
-    const suffix = !h ? '未检测' : h.reachable ? `${h.latencyMs} ms` : '不可达'
+    const health = healthOf(n.id)
+    const suffix = !health ? '未检测' : health.reachable ? `${health.latencyMs} ms` : '不可达'
     return {
       key: 'node:' + n.id,
-      label: `${n.id === netState.activeId ? '● ' : '○ '}${n.name}  ·  ${suffix}`,
+      label: () => h('span', { class: 'node-option' }, [
+        h(NIcon, {
+          size: 8,
+          color: n.id === netState.activeId ? 'var(--color-success)' : 'var(--color-text-tertiary)',
+        }, { default: () => h(Circle) }),
+        h('span', { class: 'node-option-text' }, `${n.name}  ·  ${suffix}`),
+      ]),
       disabled: n.id === netState.activeId,
     }
   })
@@ -180,9 +187,11 @@ defineExpose({open: () => (showSettings.value = true)})
   background-color: rgba(0, 0, 0, 0.05);
 }
 
+.node-option { display: inline-flex; align-items: center; gap: 6px; }
+
 .node-name {
   font-size: 13px;
-  color: #666;
+  color: var(--color-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

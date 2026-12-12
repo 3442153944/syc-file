@@ -32,7 +32,9 @@ fun PersonalScreen(modifier: Modifier = Modifier, navController: NavController) 
             LoginScreen(
                 navController = navController,
                 onLoginSuccess = { user ->
-//                    uiState = PPersonalState.LoggedIn(user)
+                    // 登录成功后立即切到已登录态；之前这里被注释掉，只有切标签页重新
+                    // verify 才会显示已登录（弱网下登录请求慢时尤其明显）。
+                    uiState = PPersonalState.LoggedIn(user)
                 }
             )
         }

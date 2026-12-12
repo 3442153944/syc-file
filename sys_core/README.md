@@ -9,16 +9,18 @@
 - `src/file_core/file_ops.rs`：文件预分配、句柄缓存、定位写、blake3/Merkle 校验、描述计算及稳定 `fc_*` C ABI。
 - `src/file_core/file.rs`：Rust 类型化文件描述、整文件哈希、范围校验和完整分片读取；与 C ABI 共用计算实现。
 - `src/file_core/receiver*.rs`：服务端分片接收器（VM 单 Go 进程内状态）：**write-through 逐片直写**（accept 直接把调用方数据定位写到临时文件 offset，无应用层内存池/不缓存；写成功才置位，失败返回 IO 由客户端重试）、accepted/persisted 双位图、abandoned 判定与 open 前缓冲、**增量校验**（accept 逐片算叶子、收片过程中按文件序增量算整文件 blake3，乱序片从页缓存回读；complete 只做 O(片数) 比对，不重读整文件）、finalize 坏块清理与异常回退全量 `fc_finalize`；Go 只做 HTTP/鉴权/会话元数据与低频 Redis 快照。按职责拆分：`receiver.rs`（状态与热路径）、`receiver_incremental.rs`（增量校验状态机）、`receiver_finalize.rs`（complete 快/慢路径）、`receiver_bitset.rs`、`receiver_observe.rs`（调优与统计）、`receiver_ffi.rs`（C ABI）。
-- `src/net_core/upload_planner/`：测速决策、父链瓶颈、同后端校验、选片、AIMD、超时、重试预算和全链路恢复；公开 DTO、状态机、C ABI 与测试分文件维护。
+- `src/net_core/upload_planner/`：测速决策、链路画像与动态分片档位、父链瓶颈、同后端校验、选片、AIMD、自适应期限、重试预算和全链路恢复；调度器按职责拆在 `scheduler/{mod,node,adaptive,dispatch,probe}.rs`，公开 DTO、C ABI 与测试分文件维护。
 - `src/net_core/upload/`（`upload` feature）：固定/自适应上传执行循环、秒传、会话重建、取消、旧尝试放弃、普通/快传收尾和入口下载检查。
 - `src/net_core/upload/host.rs`：宿主 HTTP、节点切换取消、日志和状态持久化接口，不读取登录凭证或全局配置。
 - `src/net_core/upload/bridge.rs`：外部运行时事件桥；Rust 持有任务与请求 ID，宿主执行请求后回报原始响应信封。分片字节通过单独接口取出，不用 JSON/base64 搬大文件。
-- `src/net_core/node_selection.rs`、`src/sys_info.rs`：节点选择及平台系统采集。
+- `src/net_core/node_selection.rs`、`src/sys_info.rs`：入口选择（连续失败阈值 + 切换冷却 + 健康入口不换）及平台系统采集。
 - `src/net_core/mesh.rs`：桌面与 Android 共用的 mesh plan：候选端点轮换、CIDR 排序、握手确认。探测期间中继持续承载目标网段，直连 peer 暂不持有 AllowedIPs；确认后切直连，不再周期性删除探测 peer。
 - `examples/mesh_plan.rs` 与 `tests/mesh/nat-acceptance.py`：同一 planner 驱动真实隔离 WireGuard/NAT。运行方法与端口预测边界见 [NAT-ACCEPTANCE.md](tests/mesh/NAT-ACCEPTANCE.md)。
 - `include/sys_core.h`：唯一维护的 C ABI 声明，现有 `fc_*` 名称和 ABI v5 保持兼容（v5 新增服务端接收器 `fc_receiver_*` 系列、`FC_ERR_NOT_FOUND`/`FC_ERR_ABANDONED`）。
 
 自适应上传在所有入口暂时断开时返回 `recover` 任务并周期性重新探测，不进入终态；宿主等待 `after_ms` 后继续取任务。恢复期间保留缺失分片和会话，取消语义不变。数据校验失败、重试耗尽和后端不一致不属于可恢复断网。
+
+弱网策略（2026-12）：分片档位按持久化链路画像选（中位带宽 × 2 秒，64KiB~8MiB 封顶），下一次上传自动按新样本重新定档；单片期限由 RTT + 2.5×实测传片时间推出（20~180 秒），超期只算 `chunk_slow`（降窗 + 链路短暂退避 + 分片重排），不再把慢链路移出池；断链按 1s→30s 指数退避重连，即使其它链路仍健康也会自动归池；探测先发 256KiB 小样本，够快再补 2MiB，探测超时按等待时长折算下界带宽入池；剩余分片少于空闲槽位时切尾段模式，优先喂最快的链路。
 
 服务端收片（VM）由 `file_core/receiver` 承担：Go 收到 HTTP 分片后整块交给进程内 receiver，**write-through 逐片定位直写**、接收/落盘位图、abandoned 判定都在 Rust（没有应用层分片内存池，不缓存分片数据）；普通收片热路径不访问 Redis，Go 只在 `snapshot_ready` 信号下低频回写【已落盘】位图快照（约 1s 节流；complete 前无条件快照一次）用于崩溃恢复。write-through 下位图快照最多滞后约 1s，滞后部分客户端重传覆盖写安全。因此服务端接收器按单 Go 进程/单实例部署设计，多实例需实例亲和。
 

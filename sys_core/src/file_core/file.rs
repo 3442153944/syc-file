@@ -87,16 +87,60 @@ pub fn read_chunk(
         ));
     }
     let len = (total_size as u64 - offset).min(chunk_size as u64) as usize;
+    read_range(path, offset, len, total_size as u64)
+}
+
+/// 读取文件任意 `[offset, offset+len)`（流式上传按链路动态切段）。
+pub fn read_range(path: &Path, offset: u64, len: usize, total_size: u64) -> io::Result<Vec<u8>> {
+    if len == 0
+        || offset
+            .checked_add(len as u64)
+            .map_or(true, |end| end > total_size)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid byte range",
+        ));
+    }
+    use std::io::{Seek, SeekFrom};
     let mut file = File::open(path)?;
-    if file.metadata()?.len() != total_size as u64 {
+    if file.metadata()?.len() != total_size {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "file size changed during upload",
         ));
     }
-    use std::io::{Seek, SeekFrom};
     file.seek(SeekFrom::Start(offset))?;
     let mut data = vec![0; len];
     file.read_exact(&mut data)?;
     Ok(data)
+}
+
+/// 计算连续 `count` 个 `block_size` 块的 blake3（修复流程按块比对用；末块按剩余长度）。
+pub fn block_hashes(
+    path: &Path,
+    block_size: u64,
+    start_block: u64,
+    count: usize,
+    total_size: u64,
+) -> io::Result<Vec<[u8; 32]>> {
+    if block_size == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid block size",
+        ));
+    }
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let offset = (start_block + i as u64)
+            .checked_mul(block_size)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "block offset overflow"))?;
+        if offset >= total_size {
+            break;
+        }
+        let len = (total_size - offset).min(block_size) as usize;
+        let data = read_range(path, offset, len, total_size)?;
+        out.push(*blake3::hash(&data).as_bytes());
+    }
+    Ok(out)
 }

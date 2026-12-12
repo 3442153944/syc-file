@@ -5,6 +5,7 @@
   "windows": ["main", "logs", "quick-paste"],
   "permissions": [
     "core:default",
+    "core:window:allow-set-theme",
     "opener:default",
     "dialog:default",
     "global-shortcut:default"

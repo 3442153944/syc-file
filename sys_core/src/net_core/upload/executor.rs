@@ -5,14 +5,22 @@ use crate::net_core::upload_planner as planner;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// 单片超过 10 秒即放弃当前链路，由调度器交给其他可用节点。
-const CHUNK_FAILOVER_TIMEOUT: Duration = Duration::from_secs(10);
-
 /// 平台侧执行结果：正常 Report 喂回 planner；Fatal 是平台级失败（取消 / 读文件失败），
 /// 没法也不应交给 planner 重排，整趟上传直接失败。
 pub(super) enum Outcome {
     Report(planner::Report),
     Fatal(String),
+}
+
+/// 段期限：planner 按链路带宽算好（20s~180s），平台只负责在到期时把它当慢段回报。
+/// 不再有旧的 10 秒硬期限——那会把弱网上的大段全部判死，是节点出池的主因。
+fn part_deadline(t: &planner::ChunkTask) -> Duration {
+    let from_task = Duration::from_millis(t.timeout_ms);
+    if from_task.is_zero() {
+        planner::TIMEOUT_UNKNOWN
+    } else {
+        from_task.clamp(planner::TIMEOUT_MIN, planner::TIMEOUT_MAX)
+    }
 }
 
 /// 测速接口响应 data 段（/v1/net/speedtest/upload）。
@@ -45,7 +53,7 @@ pub(super) async fn run_probe(client: &Client, t: &planner::ProbeTask) -> Outcom
             "/net/speedtest/upload",
             &params,
             body,
-            Some(Duration::from_secs(30)),
+            Some(planner::PROBE_TIMEOUT),
         )
         .await;
     match resp {
@@ -58,6 +66,8 @@ pub(super) async fn run_probe(client: &Client, t: &planner::ProbeTask) -> Outcom
             Outcome::Report(planner::Report::ProbeFailed {
                 node: t.node.clone(),
                 kind: t.kind,
+                elapsed_ms: started.elapsed().as_millis().max(1) as u64,
+                bytes: t.bytes,
             })
         }
         Ok(r) => {
@@ -113,58 +123,63 @@ pub(super) async fn run_probe(client: &Client, t: &planner::ProbeTask) -> Outcom
                 Outcome::Report(planner::Report::ProbeFailed {
                     node: t.node.clone(),
                     kind: t.kind,
+                    elapsed_ms: started.elapsed().as_millis().max(1) as u64,
+                    bytes: t.bytes,
                 })
             }
         }
     }
 }
 
-/// 执行一个分片任务：定位读出字节 → POST 到 planner 指定的节点 URL → 分类成 Report。
-/// 2xx→ChunkOk；422→ChunkDataError；404→ChunkSessionGone；10 秒期限、网络错误或
-/// 502/503/504→ChunkUnavailable。平台级取消/读文件失败→Fatal。
+/// 执行一个段任务：读取 `[offset, offset+bytes)` → POST 到 planner 指定的节点 URL → 分类成 Report。
+/// 2xx→ChunkOk；400/422→ChunkDataError；404→ChunkSessionGone；连不上/5xx→ChunkUnavailable；
+/// 超过 planner 给的段期限→ChunkSlow（链路通但慢，降级而非出池）。
+/// 平台级取消/读文件失败→Fatal。
 pub(super) async fn execute_chunk(
     client: &Client,
     file: &Path,
     upload_id: &str,
-    chunk_size: i64,
     total_size: i64,
     t: &planner::ChunkTask,
-    attempt_id: &str,
 ) -> Outcome {
-    let data = match crate::file_core::file::read_chunk(
+    let data = match crate::file_core::file::read_range(
         file,
-        t.index as i32,
-        chunk_size as usize,
-        total_size,
+        t.offset,
+        t.bytes as usize,
+        total_size as u64,
     ) {
         Ok(data) => data,
-        Err(e) => return Outcome::Fatal(format!("读取分片失败: {e}")),
+        Err(e) => return Outcome::Fatal(format!("读取字节区间失败: {e}")),
     };
     let len = data.len();
+    let deadline = part_deadline(t);
     let started = Instant::now();
+    // 宿主请求超时给得比我们自己的期限长一点：让「到期」由这里判定成慢段，
+    // 而不是被底层 HTTP 超时误判成链路故障。
+    let host_timeout = deadline + Duration::from_secs(5);
     let resp = tokio::time::timeout(
-        CHUNK_FAILOVER_TIMEOUT,
-        client.upload_chunk(
-            Some(&t.url),
-            upload_id,
-            t.index as i32,
-            data,
-            Some(Duration::from_millis(t.timeout_ms)),
-            attempt_id,
-        ),
+        deadline,
+        client.upload_range(Some(&t.url), upload_id, t.offset, data, Some(host_timeout)),
     )
     .await;
     let resp = match resp {
         Ok(resp) => resp,
         Err(_) => {
+            let elapsed_ms = started.elapsed().as_millis().max(1) as u64;
             client.warn(
                 "upload",
                 format!(
-                    "[upload] node={} chunk={} 超过10秒未完成（{}B），取消该节点在途分片并切换链路",
-                    t.node, t.index, len
+                    "[upload] node={} offset={} 超过期限 {:.0}s 未完成（{}B），按慢段降级并重排",
+                    t.node,
+                    t.offset,
+                    deadline.as_secs_f64(),
+                    len
                 ),
             );
-            return Outcome::Report(planner::Report::ChunkUnavailable { seq: t.seq });
+            return Outcome::Report(planner::Report::ChunkSlow {
+                seq: t.seq,
+                elapsed_ms,
+            });
         }
     };
     let elapsed_ms = started.elapsed().as_millis().max(1) as u64;
@@ -174,8 +189,8 @@ pub(super) async fn execute_chunk(
             client.warn(
                 "upload",
                 format!(
-                    "[upload] node={} chunk={} 链路失败 {}ms {}B，切换节点: {}",
-                    t.node, t.index, elapsed_ms, len, e
+                    "[upload] node={} offset={} 链路失败 {}ms {}B，切换节点: {}",
+                    t.node, t.offset, elapsed_ms, len, e
                 ),
             );
             Outcome::Report(planner::Report::ChunkUnavailable { seq: t.seq })
@@ -184,8 +199,8 @@ pub(super) async fn execute_chunk(
             client.warn(
                 "upload",
                 format!(
-                    "[upload] node={} chunk={} HTTP/解析错误 {}ms {}B，按拥塞处理: {}",
-                    t.node, t.index, elapsed_ms, len, e
+                    "[upload] node={} offset={} HTTP/解析错误 {}ms {}B，按拥塞处理: {}",
+                    t.node, t.offset, elapsed_ms, len, e
                 ),
             );
             Outcome::Report(planner::Report::ChunkCongested { seq: t.seq })
@@ -196,8 +211,8 @@ pub(super) async fn execute_chunk(
                     client.warn(
                         "upload",
                         format!(
-                            "[upload] node={} chunk={} 慢片 {}ms {}B（>5s，可能链路拥塞）",
-                            t.node, t.index, elapsed_ms, len
+                            "[upload] node={} offset={} 慢段 {}ms {}B（>5s，可能链路拥塞）",
+                            t.node, t.offset, elapsed_ms, len
                         ),
                     );
                 }
@@ -217,8 +232,8 @@ pub(super) async fn execute_chunk(
                         client.warn(
                             "upload",
                             format!(
-                                "[upload] node={} chunk={} 业务码={} 按拥塞处理: {}",
-                                t.node, t.index, resp.code, resp.message
+                                "[upload] node={} offset={} 业务码={} 按拥塞处理: {}",
+                                t.node, t.offset, resp.code, resp.message
                             ),
                         );
                         Outcome::Report(planner::Report::ChunkCongested { seq: t.seq })
@@ -256,7 +271,7 @@ mod execution_tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn response_body_stall_is_abandoned_after_ten_seconds() {
+    async fn request_stall_becomes_slow_part_at_planner_deadline() {
         let file = std::env::temp_dir().join(format!("sys-core-stall-{}", uuid::Uuid::new_v4()));
         std::fs::write(&file, b"chunk").unwrap();
         let client = Client::new(Arc::new(Hanging));
@@ -264,17 +279,18 @@ mod execution_tests {
             seq: 7,
             node: "stalled".into(),
             url: "http://unit.invalid".into(),
-            index: 0,
+            offset: 0,
             timeout_ms: 120_000,
             bytes: 5,
         };
         let started = tokio::time::Instant::now();
-        let result = execute_chunk(&client, &file, "session", 5, 5, &task, "attempt-7").await;
+        let result = execute_chunk(&client, &file, "session", 5, &task).await;
         std::fs::remove_file(file).unwrap();
+        // 到期只说明「链路慢」，不再是「链路死」：回报 ChunkSlow，由调度器降窗重排。
         assert!(matches!(
             result,
-            Outcome::Report(planner::Report::ChunkUnavailable { seq: 7 })
+            Outcome::Report(planner::Report::ChunkSlow { seq: 7, .. })
         ));
-        assert_eq!(started.elapsed(), CHUNK_FAILOVER_TIMEOUT);
+        assert_eq!(started.elapsed(), Duration::from_secs(120));
     }
 }

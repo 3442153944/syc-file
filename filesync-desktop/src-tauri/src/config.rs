@@ -1,4 +1,4 @@
-// config.rs
+﻿// config.rs
 // 职责：SyncConfig 运行期状态 + config/config.yml 的加载与持久化。
 // 基准目录见 app_paths.rs。token 不落 yml（避免明文凭证），仅运行期/前端 localStorage 持有。
 use crate::app_paths;
@@ -100,8 +100,8 @@ pub fn default_nodes() -> Vec<ServerNode> {
         ServerNode {
             id: "ddns".into(),
             name: "主节点 · ddns".into(),
-            server_url: "https://ddns.sunyuanling.cn/file".into(),
-            ws_url: "wss://ddns.sunyuanling.cn/file".into(),
+            server_url: "https://ddns.sunyuanling.cn:8443/file".into(),
+            ws_url: "wss://ddns.sunyuanling.cn:8443/file".into(),
             builtin: true,
             parent: None,
         },
@@ -236,8 +236,8 @@ fn default_max_age() -> u32 {
 impl Default for SyncConfig {
     fn default() -> Self {
         SyncConfig {
-            server_url: "https://ddns.sunyuanling.cn/file".into(),
-            ws_url: "wss://ddns.sunyuanling.cn/file".into(),
+            server_url: "https://ddns.sunyuanling.cn:8443/file".into(),
+            ws_url: "wss://ddns.sunyuanling.cn:8443/file".into(),
             token: String::new(),
             device_id: device::generate_device_id(),
             device_name: device::hostname(),

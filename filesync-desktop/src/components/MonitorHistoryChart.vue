@@ -1,8 +1,11 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 系统状态历史趋势：CPU / 内存占用率随时间变化。历史部分一次性拉取，之后不额外
 // 轮询——直接复用父组件已经建好的 WS 监控推送（useMonitor）做增量追加，跟
 // Dashboard 卡片缩略图是同一份数据源，图表就跟着实时涨。
 import { ref, computed, onMounted, watch } from 'vue'
+import { getChartTheme, isDark } from '@/styles/theme'
+
+const chartTheme = computed(() => getChartTheme(isDark.value ? 'dark' : 'light'))
 import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
@@ -81,7 +84,7 @@ const option = computed(() => ({
     right: 0,
     itemWidth: 16,
     itemHeight: 2,
-    textStyle: { color: '#52514e', fontSize: 12 },
+    textStyle: { color: chartTheme.value.textColor, fontSize: 12 },
   },
   tooltip: {
     trigger: 'axis',
@@ -90,16 +93,16 @@ const option = computed(() => ({
   },
   xAxis: {
     type: 'time',
-    axisLine: { lineStyle: { color: '#c3c2b7' } },
-    axisLabel: { color: '#898781', fontSize: 11 },
+    axisLine: { lineStyle: { color: chartTheme.value.axisLineColor } },
+    axisLabel: { color: chartTheme.value.textTertiaryColor, fontSize: 11 },
     axisTick: { show: false },
   },
   yAxis: {
     type: 'value',
     min: 0,
     max: 100,
-    axisLabel: { formatter: '{value}%', color: '#898781', fontSize: 11 },
-    splitLine: { lineStyle: { color: '#e1e0d9', type: 'solid' } },
+    axisLabel: { formatter: '{value}%', color: chartTheme.value.textTertiaryColor, fontSize: 11 },
+    splitLine: { lineStyle: { color: chartTheme.value.splitLineColor, type: 'solid' } },
   },
   series: [
     {
@@ -107,18 +110,18 @@ const option = computed(() => ({
       type: 'line',
       data: points.value.map((p) => [p.t * 1000, Number(p.cpu.toFixed(1))]),
       showSymbol: false,
-      lineStyle: { width: 2, color: '#2a78d6' },
-      itemStyle: { color: '#2a78d6' },
-      areaStyle: { color: '#2a78d6', opacity: 0.1 },
+      lineStyle: { width: 2, color: chartTheme.value.colors.cpu },
+      itemStyle: { color: chartTheme.value.colors.cpu },
+      areaStyle: { color: chartTheme.value.colors.cpu, opacity: 0.1 },
     },
     {
       name: '内存',
       type: 'line',
       data: points.value.map((p) => [p.t * 1000, Number(p.mem.toFixed(1))]),
       showSymbol: false,
-      lineStyle: { width: 2, color: '#eb6834' },
-      itemStyle: { color: '#eb6834' },
-      areaStyle: { color: '#eb6834', opacity: 0.1 },
+      lineStyle: { width: 2, color: chartTheme.value.colors.memory },
+      itemStyle: { color: chartTheme.value.colors.memory },
+      areaStyle: { color: chartTheme.value.colors.memory, opacity: 0.1 },
     },
   ],
 }))

@@ -64,6 +64,8 @@ pub const FC_ERR_SIZE_MISMATCH: i32 = -5;
 pub const FC_ERR_NOT_FOUND: i32 = -6;
 /// 该 (index, attempt_id) 已被放弃（v5：服务端分片接收器）。
 pub const FC_ERR_ABANDONED: i32 = -7;
+/// 整文件哈希校验失败（v6：流式接收器；会话保留，客户端按块修复后重试）。
+pub const FC_ERR_VERIFY: i32 = -8;
 
 const HASH_SIZE: usize = 32;
 /// 句柄缓存上限，超过后整体清空（在途 Arc 不受影响，仅防止废弃会话堆积句柄）。
@@ -78,10 +80,11 @@ const FINALIZE_WINDOW: usize = 64 << 20; // 64 MiB
 /// v2：新增 fc_evict、FC_ERR_SIZE_MISMATCH；v3：新增 fc_describe（客户端描述计算）；
 /// v4：新增 fc_sys_snapshot/fc_free_string（进程/端口明细采集，见 sys_info.rs）；
 /// v5：新增服务端分片接收器 fc_receiver_* 系列与 FC_ERR_NOT_FOUND/FC_ERR_ABANDONED
-///     （见 receiver.rs / receiver_ffi.rs）。
+///     （见 receiver.rs / receiver_ffi.rs）；
+/// v6：新增流式接收器 fc_stream_* 系列与 FC_ERR_VERIFY（上传协议 v2，见 receiver_stream.rs）。
 #[no_mangle]
 pub extern "C" fn fc_abi_version() -> i32 {
-    5
+    6
 }
 
 // ---------------------------------------------------------------------------

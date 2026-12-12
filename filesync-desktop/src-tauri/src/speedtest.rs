@@ -1,4 +1,4 @@
-// speedtest.rs
+﻿// speedtest.rs
 // 节点测速：把多路径上传核心（sys_core::upload_planner）的探测决策搬到 UI 层。
 //
 // 核心的探测循环一次只派一个任务（Wait 驱动），同一 planner 里没法并发；测速页要的是
@@ -292,6 +292,8 @@ async fn run_node(client: ApiClient, node: &ServerNode, now: i64) -> NodeRun {
                         p.report(planner::Report::ProbeFailed {
                             node: t.node.clone(),
                             kind: t.kind,
+                            elapsed_ms: started.elapsed().as_millis().max(1) as u64,
+                            bytes: t.bytes,
                         });
                     }
                 }
@@ -311,7 +313,7 @@ async fn run_node(client: ApiClient, node: &ServerNode, now: i64) -> NodeRun {
         }
     }
 
-    let _ = p.planned_chunk_size(); // 触发 finalize（父链折算/出池判定）
+    let _ = p.windows(); // 触发窗口重算（父链折算/出池判定）
     let sample = p.export_state().nodes.into_iter().find(|s| s.id == node.id);
     speed.reachable = speed.rtt_ms > 0;
     speed.backend_node = backend_node;

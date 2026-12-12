@@ -1,10 +1,13 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 // 端口分布维度：概览 = 当前监听端口表 + 总连接数趋势（简略模式，1 分钟一个点，
 // 其余 WS 帧直接丢弃，最多留 1 天）。复用父组件已有的监控 WS 推送（见
 // useMonitor 的 listeningPorts/portConnections 字段），不走 HTTP 轮询——直接用
 // 已经开着的连接，没有额外的连接建立开销。点某个端口才按端口号拉完整历史。
 // 切到别的维度这个组件被 v-if 卸载，状态跟着释放。
 import { ref, computed, onMounted, watch } from 'vue'
+import { getChartTheme, isDark } from '@/styles/theme'
+
+const chartTheme = computed(() => getChartTheme(isDark.value ? 'dark' : 'light'))
 import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
@@ -114,15 +117,15 @@ const overviewOption = computed(() => ({
   tooltip: { trigger: 'axis', axisPointer: { type: 'line' } },
   xAxis: {
     type: 'time',
-    axisLine: { lineStyle: { color: '#c3c2b7' } },
-    axisLabel: { color: '#898781', fontSize: 11 },
+    axisLine: { lineStyle: { color: chartTheme.value.axisLineColor } },
+    axisLabel: { color: chartTheme.value.textTertiaryColor, fontSize: 11 },
     axisTick: { show: false },
   },
   yAxis: {
     type: 'value',
     min: 0,
-    axisLabel: { color: '#898781', fontSize: 11 },
-    splitLine: { lineStyle: { color: '#e1e0d9' } },
+    axisLabel: { color: chartTheme.value.textTertiaryColor, fontSize: 11 },
+    splitLine: { lineStyle: { color: chartTheme.value.splitLineColor } },
   },
   series: [
     {
@@ -130,9 +133,9 @@ const overviewOption = computed(() => ({
       type: 'line',
       data: trend.value.map((p) => [p.t * 1000, p.totalConnections]),
       showSymbol: false,
-      lineStyle: { width: 2, color: '#1baf7a' },
-      itemStyle: { color: '#1baf7a' },
-      areaStyle: { color: '#1baf7a', opacity: 0.1 },
+      lineStyle: { width: 2, color: chartTheme.value.primaryColor },
+      itemStyle: { color: chartTheme.value.primaryColor },
+      areaStyle: { color: chartTheme.value.primaryColor, opacity: 0.1 },
     },
   ],
 }))
@@ -146,15 +149,15 @@ const detailOption = computed(() => {
     tooltip: { trigger: 'axis', axisPointer: { type: 'line' } },
     xAxis: {
       type: 'time',
-      axisLine: { lineStyle: { color: '#c3c2b7' } },
-      axisLabel: { color: '#898781', fontSize: 11 },
+      axisLine: { lineStyle: { color: chartTheme.value.axisLineColor } },
+      axisLabel: { color: chartTheme.value.textTertiaryColor, fontSize: 11 },
       axisTick: { show: false },
     },
     yAxis: {
       type: 'value',
       min: 0,
-      axisLabel: { color: '#898781', fontSize: 11 },
-      splitLine: { lineStyle: { color: '#e1e0d9' } },
+      axisLabel: { color: chartTheme.value.textTertiaryColor, fontSize: 11 },
+      splitLine: { lineStyle: { color: chartTheme.value.splitLineColor } },
     },
     series: [
       {
@@ -162,8 +165,8 @@ const detailOption = computed(() => {
         type: 'line',
         data: points.map((p) => [p.t * 1000, p.connections]),
         showSymbol: false,
-        lineStyle: { width: 2, color: '#1baf7a' },
-        itemStyle: { color: '#1baf7a' },
+        lineStyle: { width: 2, color: chartTheme.value.primaryColor },
+        itemStyle: { color: chartTheme.value.primaryColor },
       },
     ],
   }

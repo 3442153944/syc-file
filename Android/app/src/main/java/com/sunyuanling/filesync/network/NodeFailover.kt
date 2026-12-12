@@ -29,6 +29,14 @@ object NodeFailover {
     private var appContext: Context? = null
     private var job: Job? = null
     private var lastFailureCheck = 0L
+    /** 每个入口连续探测失败次数：单次 ping 超时不换路，避免弱网下入口来回甩。 */
+    private val failureStreaks = mutableMapOf<String, Int>()
+    /** 上一次自动切换的毫秒时间戳，用于切换冷却。 */
+    @Volatile private var lastAutoSwitchMs = 0L
+    /** 连续失败多少次才判定当前入口故障。 */
+    private val minFailures = 2
+    /** 两次自动切换的最小间隔。 */
+    private val switchCooldownMs = 60_000L
     fun reportFailure(url: String) {
         if (!url.startsWith(effective(AppConfig.getConfiguredBaseUrl()) + "/")) return
         synchronized(this) {
@@ -92,24 +100,56 @@ object NodeFailover {
                 com.sunyuanling.filesync.core.NodeSelector.Health(url, backend != null,
                     android.os.SystemClock.elapsedRealtime() - started, backend.orEmpty())
             } }.awaitAll() }
+            // 连续失败计数：只有连续不可达才算故障。弱网/基站切换时单次 ping 超时很常见，
+            // 一次失败就换入口会让在途请求和 WS 反复重建，速度反而更差。
+            val streaks = synchronized(failureStreaks) {
+                reports.forEach { r ->
+                    if (r.reachable) failureStreaks.remove(r.id)
+                    else failureStreaks[r.id] = (failureStreaks[r.id] ?: 0) + 1
+                }
+                reports.map { r -> r.copy(failures = failureStreaks[r.id] ?: 0) }
+            }
+            val activeHealthy = streaks.firstOrNull { it.id == active }?.reachable == true
             val key = "backend:$configured"
             reports.firstOrNull { it.id == configured && it.reachable }?.let {
                 preferences?.edit()?.putString(key, it.backend)?.apply()
             }
             val expected = preferences?.getString(key, null).orEmpty()
             // Kotlin 只提交探测结果；健康入口保留、同后端校验和延迟排序全部交给 Rust。
-            val decision = com.sunyuanling.filesync.core.NodeSelector.select(
-                com.sunyuanling.filesync.core.NodeSelector.Input(requested ?: active, requested == null && enabled, expected, reports))
-            if (configured != AppConfig.getConfiguredBaseUrl()) return@withContext
-            if (requested != null && decision != requested) {
-                state.value = State(active, "所选入口不可达或不属于同一后端", false, reports)
+            val now = System.currentTimeMillis()
+            if (requested != null) {
+                // 手动选择以用户意图为准：跳过失败计数与冷却，但仍要可达且同后端。
+                val manual = com.sunyuanling.filesync.core.NodeSelector.select(
+                    com.sunyuanling.filesync.core.NodeSelector.Input(
+                        requested, false, expected, streaks, 1, 0, 0, now))
+                if (configured != AppConfig.getConfiguredBaseUrl()) return@withContext
+                if (manual != requested) {
+                    state.value = State(active, "所选入口不可达或不属于同一后端", false, reports)
+                } else {
+                    activate(configured, requested)
+                    state.value = State(requested, "已手动切换入口", false, reports)
+                }
                 return@withContext
             }
-            if (decision != null) {
-                activate(configured, decision)
-                state.value = State(decision, if (requested != null) "已手动切换入口" else if (!enabled) "自动灾备已关闭" else if (decision == configured) "主入口正常" else "备用入口接管中", false, reports)
-            } else {
-                state.value = State(active, if (!enabled) "自动灾备已关闭，当前入口不可达" else "没有可用的同后端入口，等待网络恢复", false, reports)
+            val decision = com.sunyuanling.filesync.core.NodeSelector.select(
+                com.sunyuanling.filesync.core.NodeSelector.Input(
+                    active, enabled, expected, streaks, minFailures, switchCooldownMs, lastAutoSwitchMs, now))
+            if (configured != AppConfig.getConfiguredBaseUrl()) return@withContext
+            when {
+                !enabled ->
+                    state.value = State(active, if (activeHealthy) "自动灾备已关闭" else "自动灾备已关闭，当前入口不可达", false, reports)
+                decision == null ->
+                    state.value = State(active, "没有可用的同后端入口，等待网络恢复", false, reports)
+                decision == active ->
+                    // 可达但只是慢：保持当前入口；不可达但还没到阈值/冷却中：继续观察。
+                    state.value = State(active,
+                        if (activeHealthy) "主入口正常" else "入口抖动或冷却中，保持当前入口", false, reports)
+                else -> {
+                    activate(configured, decision)
+                    lastAutoSwitchMs = now
+                    synchronized(failureStreaks) { failureStreaks.clear() }
+                    state.value = State(decision, "备用入口接管中", false, reports)
+                }
             }
         } catch (e: CancellationException) {
             throw e
