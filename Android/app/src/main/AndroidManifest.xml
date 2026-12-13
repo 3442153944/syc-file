@@ -55,6 +55,10 @@
     <!-- 应用内更新：安装 APK 需要 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <queries>
+        <package android:name="me.weishu.kernelsu" />
+    </queries>
+
     <application
             android:name=".FileSyncApplication"
             android:allowBackup="true"
@@ -103,6 +107,17 @@
                 android:stopWithTask="false"
                 android:exported="false"
                 android:foregroundServiceType="dataSync" />
+
+        <!-- 开机/升级后恢复用户显式开启的保活；force-stop 或通知栏关闭后不恢复 -->
+        <receiver
+                android:name=".receiver.BootReceiver"
+                android:enabled="true"
+                android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <service android:name=".mesh.MeshForegroundService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

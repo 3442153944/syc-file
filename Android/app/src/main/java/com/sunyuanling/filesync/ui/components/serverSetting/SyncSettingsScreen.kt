@@ -36,6 +36,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.sunyuanling.filesync.AppConfig
+import com.sunyuanling.filesync.service.BackgroundMode
+import com.sunyuanling.filesync.service.RootKeepAlive
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.CardDefaults
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.sunyuanling.filesync.service.SyncKeepAliveService
 import com.sunyuanling.filesync.service.SyncPowerPolicy
 import com.sunyuanling.filesync.sync.SyncEngine
@@ -50,15 +66,52 @@ import android.widget.Toast
 @Composable
 fun SyncSettingsScreen(navController: NavController) {
     val context = LocalContext.current
-    var autoSync by remember { mutableStateOf(AppConfig.autoSyncEnabled) }
-    var intervalMinutes by remember { mutableIntStateOf((AppConfig.autoSyncIntervalMs / 60_000).toInt()) }
-    var wifiOnly by remember { mutableStateOf(AppConfig.syncOnWifiOnly) }
-    var persistentDownload by remember { mutableStateOf(AppConfig.persistentDownloadEnabled) }
-    var forceKeepAlive by remember { mutableStateOf(AppConfig.forceKeepAliveEnabled) }
+    var autoSync by rememberSaveable { mutableStateOf(AppConfig.autoSyncEnabled) }
+    var intervalMinutes by rememberSaveable { mutableIntStateOf((AppConfig.autoSyncIntervalMs / 60_000).toInt()) }
+    var wifiOnly by rememberSaveable { mutableStateOf(AppConfig.syncOnWifiOnly) }
+    var persistentDownload by rememberSaveable { mutableStateOf(AppConfig.persistentDownloadEnabled) }
+    var forceKeepAlive by rememberSaveable { mutableStateOf(AppConfig.forceKeepAliveEnabled) }
 
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
-    var rootPower by remember { mutableStateOf(SyncPowerPolicy.managed(context)) }
+    var savedMode by remember { mutableStateOf(BackgroundMode.read(context)) }
+    var mode by rememberSaveable { mutableStateOf(savedMode) }
+    var managerAvailable by remember { mutableStateOf(false) }
+    fun managerIntent() = context.packageManager.getLaunchIntentForPackage(BackgroundMode.MANAGER)
+    fun openManager(intent: Intent?) {
+        if (intent == null || runCatching { context.startActivity(intent) }.isFailure) {
+            Toast.makeText(context, "无法打开管理器，请在 KernelSU 中手动管理模块", Toast.LENGTH_LONG).show()
+        }
+    }
+    val moduleName = "FileSync-Settings.zip"
+    val exportZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.assets.open(moduleName).use { input ->
+                        checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { input.copyTo(it) }
+                    }
+                }.isSuccess
+            }
+            Toast.makeText(context, if (saved) "设置模块已导出" else "保存失败，请检查存储空间", Toast.LENGTH_SHORT).show()
+        }
+    }
+    fun importModule() {
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = File(context.cacheDir, "settings_module/$moduleName")
+                    file.parentFile?.mkdirs()
+                    context.assets.open(moduleName).use { input -> file.outputStream().use { input.copyTo(it) } }
+                    FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+                }.getOrNull()
+            }
+            if (uri == null) Toast.makeText(context, "无法准备模块，请尝试导出 ZIP", Toast.LENGTH_SHORT).show()
+            else openManager(Intent(Intent.ACTION_VIEW).setPackage(BackgroundMode.MANAGER)
+                .setDataAndType(uri, "application/zip").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        }
+    }
+    val paused by RootKeepAlive.paused.collectAsState()
     val running by SyncKeepAliveService.running.collectAsState()
     val recovery by SyncKeepAliveService.recovery.collectAsState()
 
@@ -72,6 +125,7 @@ fun SyncSettingsScreen(navController: NavController) {
     var notificationsEnabled by remember { mutableStateOf(true) }
     var channelEnabled by remember { mutableStateOf(true) }
     LifecycleResumeEffect(Unit) {
+        managerAvailable = managerIntent() != null
         notificationsEnabled = notifications.areNotificationsEnabled()
         channelEnabled = notifications.getNotificationChannel(SyncKeepAliveService.CHANNEL_ID)?.importance !=
             NotificationManager.IMPORTANCE_NONE
@@ -82,7 +136,7 @@ fun SyncSettingsScreen(navController: NavController) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("同步设置") },
+                title = { Text("后台运行与同步", style = MaterialTheme.typography.titleMedium) },
                 navigationIcon = {
                     IconButton(onClick = { navController.navigateUp() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -93,26 +147,52 @@ fun SyncSettingsScreen(navController: NavController) {
                         saving = true
                         scope.launch {
                             try {
-                                val wantRoot = forceKeepAlive && rootPower
-                                if (!SyncPowerPolicy.change(context.applicationContext, wantRoot)) {
-                                    rootPower = SyncPowerPolicy.managed(context)
-                                    Toast.makeText(context, "电池优化设置未生效，请检查 Root 授权后重试", Toast.LENGTH_LONG).show()
+                                val app = context.applicationContext
+                                val target = if (forceKeepAlive) mode else BackgroundMode.STANDARD
+                                if (!BackgroundMode.save(app, target)) {
+                                    ignoringBattery = SyncPowerPolicy.exempt(context)
+                                    val message = if (target == BackgroundMode.ROOT) "无法设置电池豁免，请检查 Root 授权"
+                                        else "无法保存，请检查原有电池豁免是否已撤销"
+                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                                     return@launch
                                 }
-                                rootPower = SyncPowerPolicy.managed(context)
+                                val oldAuto = AppConfig.autoSyncEnabled
+                                val oldInterval = AppConfig.autoSyncIntervalMs
+                                val oldWifi = AppConfig.syncOnWifiOnly
+                                val oldDownloads = AppConfig.persistentDownloadEnabled
+                                val oldKeep = AppConfig.forceKeepAliveEnabled
                                 ignoringBattery = SyncPowerPolicy.exempt(context)
                                 AppConfig.autoSyncEnabled = autoSync
                                 AppConfig.autoSyncIntervalMs = intervalMinutes * 60_000L
                                 AppConfig.syncOnWifiOnly = wifiOnly
                                 AppConfig.persistentDownloadEnabled = persistentDownload
                                 AppConfig.forceKeepAliveEnabled = forceKeepAlive
-                                ConfigManager.save()
+                                try {
+                                    ConfigManager.save()
+                                } catch (e: Exception) {
+                                    AppConfig.autoSyncEnabled = oldAuto
+                                    AppConfig.autoSyncIntervalMs = oldInterval
+                                    AppConfig.syncOnWifiOnly = oldWifi
+                                    AppConfig.persistentDownloadEnabled = oldDownloads
+                                    AppConfig.forceKeepAliveEnabled = oldKeep
+                                    val restored = BackgroundMode.save(app, savedMode)
+                                    ignoringBattery = SyncPowerPolicy.exempt(context)
+                                    savedMode = BackgroundMode.read(context)
+                                    Toast.makeText(context, if (restored) "保存失败，已恢复原设置"
+                                        else "保存失败，请检查电池豁免和运行模式", Toast.LENGTH_LONG).show()
+                                    return@launch
+                                }
+                                savedMode = target
+                                mode = target
                                 val loggedIn = Request.hasToken()
                                 if (autoSync && loggedIn) {
                                     SyncEngine.start(context)
                                     SyncEngine.triggerCatchUp()
                                 } else SyncEngine.stop()
-                                if (forceKeepAlive && loggedIn) SyncKeepAliveService.start(context)
+                                if (forceKeepAlive && loggedIn) {
+                                    if (!oldKeep) SyncKeepAliveService.resume(context) else SyncKeepAliveService.start(context)
+                                    SyncKeepAliveService.refresh(context)
+                                }
                                 else SyncKeepAliveService.stop(context)
                                 Toast.makeText(context, "同步设置已保存", Toast.LENGTH_SHORT).show()
                             } catch (_: java.io.IOException) {
@@ -132,47 +212,22 @@ fun SyncSettingsScreen(navController: NavController) {
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            val service = when {
+                paused && forceKeepAlive -> "已手动暂停"
+                running -> "服务运行中"
+                recovery -> "等待补同步"
+                else -> "服务已停止"
+            }
+            val battery = if (ignoringBattery) "电池已豁免" else "电池未豁免"
+            val pending = forceKeepAlive != AppConfig.forceKeepAliveEnabled || forceKeepAlive && mode != savedMode
+            val current = if (AppConfig.forceKeepAliveEnabled) savedMode.label else "已关闭"
+            Card(modifier = Modifier.fillMaxWidth(), colors = colors) {
                 Column {
                     SettingsSwitchItem(
-                        label = "启用自动同步",
-                        checked = autoSync,
-                        onCheckedChange = { autoSync = it }
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    SettingsSwitchItem(
-                        label = "仅 Wi-Fi 下同步",
-                        subtitle = "移动网络下不触发自动同步",
-                        checked = wifiOnly,
-                        onCheckedChange = { wifiOnly = it },
-                        enabled = autoSync
-                    )
-                }
-            }
-            // 同步间隔（仅自动同步开启时可调）
-            if (autoSync) {
-                SettingsSliderItem(
-                    label = "同步间隔",
-                    subtitle = "实时服务运行时的补同步间隔",
-                    value = intervalMinutes,
-                    range = 1..60,
-                    unit = " 分钟",
-                    onValueChange = { intervalMinutes = it }
-                )
-            }
-
-            // 强制保活
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingsSwitchItem(
-                        label = "后台保活",
-                        subtitle = when {
-                            running -> "实时服务运行中 · 通知栏查看网速和同步状态"
-                            recovery -> "系统定时补同步已安排"
-                            AppConfig.forceKeepAliveEnabled -> "实时服务已停止，保存设置可重新启动"
-                            else -> "划掉最近任务后保持同步连接"
-                        },
+                        label = "后台运行",
+                        subtitle = if (pending) "当前$current · 更改待保存" else "$service · $battery",
+                        enabled = !saving,
                         checked = forceKeepAlive,
                         onCheckedChange = { forceKeepAlive = it }
                     )
@@ -186,23 +241,57 @@ fun SyncSettingsScreen(navController: NavController) {
                     }
                     if (forceKeepAlive) {
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                        SettingsSwitchItem(
-                            label = "Root 增强",
-                            subtitle = if (ignoringBattery && !rootPower) "已有电池豁免，无需再次授权"
-                                else "保存时请求 Root，仅为本应用设置电池豁免。关闭时撤销。",
-                            checked = rootPower,
-                            enabled = !saving && (!ignoringBattery || rootPower),
-                            onCheckedChange = { rootPower = it }
-                        )
-                        if (autoSync) Text(
-                            if (recovery) "系统补同步已安排 · 最短 ${maxOf(15, intervalMinutes)} 分钟"
-                            else "系统补同步最短 15 分钟，实际时间由系统调度",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
+                        Column(Modifier.selectableGroup()) {
+                            BackgroundMode.entries.forEach { option ->
+                                val selected = option == mode
+                                Row(
+                                    Modifier.fillMaxWidth().selectable(selected, enabled = !saving,
+                                        role = Role.RadioButton, onClick = { mode = option })
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(option.label, style = MaterialTheme.typography.titleSmall,
+                                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                                        Text(when (option) {
+                                            BackgroundMode.STANDARD -> "前台服务与定时补同步"
+                                            BackgroundMode.ROOT -> "仅管理 FileSync 的电池优化豁免"
+                                            BackgroundMode.EXTERNAL -> if (managerAvailable) "标准服务 · 管理器内手动打开设置" else "标准服务 · 可导出设置模块"
+                                        }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    RadioButton(selected = selected, onClick = null, enabled = !saving)
+                                }
+                            }
+                        }
+                        if (mode == BackgroundMode.EXTERNAL) {
+                            Row(Modifier.padding(horizontal = 8.dp)) {
+                                if (managerAvailable) TextButton(enabled = !saving, onClick = { importModule() }) {
+                                    Text("导入设置模块")
+                                }
+                                TextButton(enabled = !saving, onClick = {
+                                    runCatching { exportZip.launch(moduleName) }.onFailure {
+                                        Toast.makeText(context, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
+                                    }
+                                }) { Text("导出 ZIP") }
+                                if (managerAvailable) TextButton(enabled = !saving, onClick = { openManager(managerIntent()) }) {
+                                    Text("管理器")
+                                }
+                            }
+                        }
+                        if (AppConfig.forceKeepAliveEnabled && (running || recovery || paused)) {
+                            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                            TextButton(enabled = !saving, onClick = {
+                                if (paused) scope.launch {
+                                    if (Request.hasToken()) SyncKeepAliveService.resume(context)
+                                    else Toast.makeText(context, "请先登录", Toast.LENGTH_SHORT).show()
+                                } else SyncKeepAliveService.stop(context, manual = true)
+                            }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                Text(if (paused) "恢复后台运行" else "暂停后台运行",
+                                    color = if (paused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                            }
+                        }
                     }
-                    if (forceKeepAlive && !ignoringBattery && !rootPower) {
+                    if (forceKeepAlive && !ignoringBattery && mode == BackgroundMode.STANDARD) {
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         TextButton(
                             onClick = {
@@ -223,21 +312,41 @@ fun SyncSettingsScreen(navController: NavController) {
                                     powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
                             },
                             modifier = Modifier.padding(horizontal = 8.dp)
-                        ) { Text("加入电池优化白名单（当前未加入）", fontSize = 13.sp) }
-                    } else if (forceKeepAlive && ignoringBattery) {
-                        Text(
-                            text = "已在电池优化白名单",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
+                        ) { Text("申请电池豁免", fontSize = 13.sp) }
                     }
                 }
             }
 
+            Card(modifier = Modifier.fillMaxWidth(), colors = colors) {
+                Column {
+                    SettingsSwitchItem(
+                        label = "启用自动同步",
+                        checked = autoSync,
+                        onCheckedChange = { autoSync = it }
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsSwitchItem(
+                        label = "仅 Wi-Fi 下同步",
+                        checked = wifiOnly,
+                        onCheckedChange = { wifiOnly = it },
+                        enabled = autoSync
+                    )
+                }
+            }
+            // 同步间隔（仅自动同步开启时可调）
+            if (autoSync) {
+                SettingsSliderItem(
+                    label = "同步间隔",
+                    subtitle = "前台服务运行时生效",
+                    value = intervalMinutes,
+                    range = 1..60,
+                    unit = " 分钟",
+                    onValueChange = { intervalMinutes = it }
+                )
+            }
+
             // 恢复下载队列使用应用自身存储，不需要探测 Root。
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth(), colors = colors) {
                 Column {
                     SettingsSwitchItem(
                         label = "恢复未完成下载",

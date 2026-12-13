@@ -371,7 +371,7 @@ private fun SyncSectionCard(navController: NavController) {
         Column {
             SyncEntryRow(
                 icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                title = "同步设置",
+                title = "后台运行与同步",
                 subtitle = statusText,
                 onClick = { navController.navigate(SyncSettingsDestination) }
             )

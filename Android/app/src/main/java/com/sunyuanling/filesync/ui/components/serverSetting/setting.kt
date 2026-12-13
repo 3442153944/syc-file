@@ -74,8 +74,8 @@ fun SettingsScreen(navController: NavController) {
             SettingsGroup(label = "同步") {
                 SettingsNavItem(
                     icon = Icons.Default.Sync,
-                    label = "同步设置",
-                    subtitle = "自动同步、Wi-Fi 限制",
+                    label = "后台运行与同步",
+                    subtitle = "运行模式、自动同步、下载恢复",
                     onClick = { navController.navigate(SyncSettingsDestination) }
                 )
             }

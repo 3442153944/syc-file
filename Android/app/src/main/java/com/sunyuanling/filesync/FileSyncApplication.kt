@@ -37,6 +37,7 @@ class FileSyncApplication : Application() {
         })
         if (packageName.endsWith(".meshtest")) ConfigManager.useIsolatedTestStorage()
         runCatching { ConfigManager.init() }
+        com.sunyuanling.filesync.service.RootKeepAlive.init(this)
         Request.init(this)
         com.sunyuanling.filesync.core.SyncPlanner.init(this)
         QuickShareController.init(this)

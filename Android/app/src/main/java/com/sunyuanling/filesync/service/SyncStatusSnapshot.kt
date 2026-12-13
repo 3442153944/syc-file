@@ -26,7 +26,7 @@ internal data class SyncStatusSnapshot(val title: String, val rates: String, val
 internal fun syncStatus(
     state: WsState, latencyMs: Long?, syncEnabled: Boolean, engineRunning: Boolean,
     wifiOnly: Boolean, allowedNetwork: Boolean, hasMapping: Boolean, scheduled: Boolean,
-    rates: String, totals: String
+    rates: String, totals: String, modeNotice: String = ""
 ): SyncStatusSnapshot {
     val connection = when (state) {
         WsState.Connected -> "已连接"
@@ -44,5 +44,6 @@ internal fun syncStatus(
         else -> "实时同步已开启"
     }
     val recovery = if (syncEnabled && scheduled) " · 已安排补同步" else ""
-    return SyncStatusSnapshot("私有云 · $connection$latency", rates, "$rates\n$totals\n$sync$recovery")
+    val guard = if (modeNotice.isBlank()) "" else "\n$modeNotice"
+    return SyncStatusSnapshot("私有云 · $connection$latency", rates, "$rates\n$totals\n$sync$recovery$guard")
 }
