@@ -2,6 +2,7 @@
 package com.sunyuanling.filesync.ui.components.files
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -19,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sunyuanling.filesync.api.file.FileItem
 import com.sunyuanling.filesync.ui.components.preview.FileThumbnail
+import com.sunyuanling.filesync.ui.theme.AppTheme
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -40,9 +42,10 @@ fun FileItemCard(
         colors = if (selected) {
             CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
         } else {
-            CardDefaults.cardColors()
+            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
         },
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
             modifier = Modifier
@@ -72,7 +75,7 @@ fun FileItemCard(
             ) {
                 Text(
                     text = item.name,
-                    fontSize = 15.sp,
+                    style = MaterialTheme.typography.bodyLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -83,20 +86,20 @@ fun FileItemCard(
                         if (item.childrenCount > 0) {
                             Text(
                                 text = "${item.childrenCount} 项",
-                                fontSize = 12.sp,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     } else {
                         Text(
                             text = formatSize(item.size),
-                            fontSize = 12.sp,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Text(
                         text = formatModTime(item.modTime),
-                        fontSize = 12.sp,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -149,25 +152,10 @@ fun getFileIcon(item: FileItem): ImageVector {
     }
 }
 
+@Composable
 fun getFileIconColor(item: FileItem): Color {
-    if (item.isDir) return Color(0xFFFFA726) // 文件夹橙色
-
-    return when (item.extension.lowercase()) {
-        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp" -> Color(0xFF66BB6A)
-        ".mp4", ".avi", ".mkv", ".mov", ".wmv" -> Color(0xFFEF5350)
-        ".mp3", ".wav", ".flac", ".aac", ".ogg" -> Color(0xFFAB47BC)
-        ".pdf" -> Color(0xFFE53935)
-        ".doc", ".docx" -> Color(0xFF2196F3)
-        ".xls", ".xlsx" -> Color(0xFF4CAF50)
-        ".ppt", ".pptx" -> Color(0xFFFF7043)
-        ".zip", ".rar", ".7z", ".tar", ".gz" -> Color(0xFF8D6E63)
-        ".py" -> Color(0xFF3776AB)
-        ".java", ".kt" -> Color(0xFFF89820)
-        ".js", ".ts" -> Color(0xFFF7DF1E)
-        ".html", ".css" -> Color(0xFFE44D26)
-        ".php" -> Color(0xFF777BB4)
-        else -> Color(0xFF78909C)
-    }
+    // 文件类型色属于内容标识色，统一走 AppTheme，避免散落 HEX
+    return AppTheme.colors.fileTypes.colorFor(item.isDir, item.extension)
 }
 
 fun formatModTime(isoTime: String): String {

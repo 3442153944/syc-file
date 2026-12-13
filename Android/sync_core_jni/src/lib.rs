@@ -332,3 +332,116 @@ pub extern "system" fn Java_com_sunyuanling_filesync_core_SyncPlanner_nativePlan
         }));
     }
 }
+
+// ---------------------------------------------------------------- file_core JNI
+//
+// 下载落盘的文件操作全部走 sys_core::file_core（唯一实现）：
+//   fc_preallocate 预分配占位 → fc_chunk_write 按偏移填分片 → fc_finalize 整文件校验
+//   → fc_move 原子发布。
+// 这里只做 JNI 参数编组，不重写任何文件逻辑；Kotlin 侧 FileCore 仅是门面。
+
+fn file_core_path(env: &mut JNIEnv, path: &JString) -> Option<std::ffi::CString> {
+    let p: String = env.get_string(path).ok()?.into();
+    CString::new(p).ok()
+}
+
+/// 在目标位置创建/复用占位文件并预分配到 total_size（断点续传不清空）。
+#[no_mangle]
+pub extern "system" fn Java_com_sunyuanling_filesync_core_FileCore_nativePreallocate(
+    mut env: JNIEnv,
+    _this: JObject,
+    path: JString,
+    total_size: jlong,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        if total_size < 0 {
+            return sys_core::FC_ERR_ARG;
+        }
+        let c = match file_core_path(&mut env, &path) {
+            Some(c) => c,
+            None => return sys_core::FC_ERR_ARG,
+        };
+        sys_core::fc_preallocate(c.as_ptr(), total_size as u64)
+    }))
+    .unwrap_or(sys_core::FC_ERR_ARG)
+}
+
+/// 节点掉线后调度器会重排在途段，拒绝迟到的旧响应。
+#[no_mangle]
+pub extern "system" fn Java_com_sunyuanling_filesync_core_SyncPlanner_nativeInFlight(
+    _env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+    seq: jlong,
+) -> jint {
+    planner_ref(handle).map_or(-1, |p| i32::from(p.is_chunk_inflight(seq as u64)))
+}
+
+/// 动态段按字节偏移写入，分片边界由 planner 决定。
+#[no_mangle]
+pub extern "system" fn Java_com_sunyuanling_filesync_core_FileCore_writeRange(
+    mut env: JNIEnv,
+    _this: JObject,
+    path: JString,
+    offset: jlong,
+    data: JByteArray,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(path) = file_core_path(&mut env, &path) else {
+            return sys_core::FC_ERR_ARG;
+        };
+        let Ok(bytes) = env.convert_byte_array(&data) else {
+            return sys_core::FC_ERR_ARG;
+        };
+        if offset < 0 || bytes.is_empty() {
+            return sys_core::FC_ERR_ARG;
+        }
+        sys_core::fc_chunk_write(
+            path.as_ptr(),
+            offset as u64,
+            bytes.as_ptr(),
+            bytes.len(),
+            std::ptr::null(),
+        )
+    }))
+    .unwrap_or(sys_core::FC_ERR_ARG)
+}
+
+/// 原子发布：rename，跨卷退化为 copy+remove（全部在核心库实现）。
+#[no_mangle]
+pub extern "system" fn Java_com_sunyuanling_filesync_core_FileCore_nativeMove(
+    mut env: JNIEnv,
+    _this: JObject,
+    src: JString,
+    dst: JString,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let s = match file_core_path(&mut env, &src) {
+            Some(c) => c,
+            None => return sys_core::FC_ERR_ARG,
+        };
+        let d = match file_core_path(&mut env, &dst) {
+            Some(c) => c,
+            None => return sys_core::FC_ERR_ARG,
+        };
+        sys_core::fc_move(s.as_ptr(), d.as_ptr())
+    }))
+    .unwrap_or(sys_core::FC_ERR_ARG)
+}
+
+/// 逐出并关闭某个路径的缓存写句柄（删除/移动临时文件前必须调用）。
+#[no_mangle]
+pub extern "system" fn Java_com_sunyuanling_filesync_core_FileCore_nativeEvict(
+    mut env: JNIEnv,
+    _this: JObject,
+    path: JString,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let c = match file_core_path(&mut env, &path) {
+            Some(c) => c,
+            None => return sys_core::FC_ERR_ARG,
+        };
+        sys_core::fc_evict(c.as_ptr())
+    }))
+    .unwrap_or(sys_core::FC_ERR_ARG)
+}

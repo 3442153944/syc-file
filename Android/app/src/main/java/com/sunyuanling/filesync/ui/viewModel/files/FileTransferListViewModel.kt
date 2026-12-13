@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -89,15 +90,7 @@ class FileTransferListViewModel : ViewModel() {
 
                                 when (event) {
                                     "start" -> {
-                                        // 如果已存在（从 API 加载的），更新状态
-                                        val existing = _transferItems.value.find { it.id == historyId }
-                                        if (existing != null) {
-                                            _transferItems.value = _transferItems.value.map { item ->
-                                                if (item.id == historyId) {
-                                                    item.copy(status = FileTransferStatus.TRANSFERRING)
-                                                } else item
-                                            }
-                                        } else {
+                                        if (_transferItems.value.none { it.id == historyId }) {
                                             val newItem = FileTransferItem(
                                                 id = historyId,
                                                 name = fileName,
@@ -106,7 +99,7 @@ class FileTransferListViewModel : ViewModel() {
                                                 childrenCount = 0,
                                                 progress = 0f,
                                                 speed = 0L,
-                                                status = FileTransferStatus.TRANSFERRING,
+                                                status = FileTransferStatus.UNCONFIRMED,
                                                 startTime = System.currentTimeMillis()
                                             )
                                             _transferItems.value = listOf(newItem) + _transferItems.value
@@ -114,13 +107,17 @@ class FileTransferListViewModel : ViewModel() {
                                         }
                                         Log.d("FileTransferListVM", "WebSocket 下载开始: $fileName (id=$historyId)")
                                     }
-                                    "completed" -> {
+                                    "completed", "failed", "cancelled" -> {
+                                        if (_transferItems.value.none { it.id == historyId }) {
+                                            loadTransferHistory()
+                                            return@collect
+                                        }
                                         val now = System.currentTimeMillis()
                                         _transferItems.value = _transferItems.value.map { item ->
                                             if (item.id == historyId) {
                                                 item.copy(
-                                                    status = FileTransferStatus.COMPLETED,
-                                                    progress = 1f,
+                                                    status = mapDownloadStatus(event),
+                                                    progress = if (event == "completed") 1f else 0f,
                                                     endTime = now
                                                 )
                                             } else item
@@ -139,13 +136,18 @@ class FileTransferListViewModel : ViewModel() {
 
     private fun observeActiveDownloads() {
         viewModelScope.launch {
+            var completedIds: Set<String>? = null
             DownloadController.downloads.collect { activeList ->
+                // 回执成功也主动对账，不能只依赖 WS（断线重连可能错过完成事件）。
+                val finished = activeList.filter { it.status == DownloadStatus.Completed }
+                val newlyCompleted = completedIds?.let { old -> finished.any { it.downloadId !in old } } == true
+                completedIds = finished.mapTo(mutableSetOf()) { it.downloadId }
                 // 活跃下载映射（非终态），带 sourceDownloadId 以便操作转发回 Controller
                 val activeItems = activeList
-                    .filter { !it.status.isTerminal() }
+                    .filter { it.status != DownloadStatus.Completed }
                     .map { download ->
                         FileTransferItem(
-                            id = download.downloadId.hashCode(),
+                            id = download.downloadId.hashCode() or Int.MIN_VALUE,
                             name = download.fileName,
                             size = download.totalSize,
                             isDir = false,
@@ -154,35 +156,39 @@ class FileTransferListViewModel : ViewModel() {
                             speed = download.speed,
                             status = when (download.status) {
                                 DownloadStatus.Waiting -> FileTransferStatus.WAITING
-                                DownloadStatus.Downloading -> FileTransferStatus.TRANSFERRING
+                                DownloadStatus.Downloading -> if (download.verifying) FileTransferStatus.VERIFYING else FileTransferStatus.TRANSFERRING
                                 DownloadStatus.Paused -> FileTransferStatus.PAUSED
                                 DownloadStatus.Completed -> FileTransferStatus.COMPLETED
                                 DownloadStatus.Failed -> FileTransferStatus.FAILED
                             },
                             sourcePath = download.filePath,
+                            errorMessage = download.errorMessage,
                             startTime = download.createTime,
-                            sourceDownloadId = download.downloadId
+                            sourceDownloadId = download.downloadId,
+                            historyId = download.historyId
                         )
                     }
 
                 // 合并：活跃下载优先，历史记录补充（历史项无 sourceDownloadId）
                 val activeIds = activeItems.map { it.id }.toSet()
-                val historyItems = _transferItems.value.filter { it.id !in activeIds }
+                val historyItems = _transferItems.value.filter { it.sourceDownloadId == null && it.id !in activeIds }
                 _transferItems.value = activeItems + historyItems
+                if (newlyCompleted) loadTransferHistory()
             }
         }
     }
 
-    private fun DownloadStatus.isTerminal() =
-        this == DownloadStatus.Completed || this == DownloadStatus.Failed
 
     /**
      * 加载下载历史（首次/刷新）
      */
+    private var historyJob: kotlinx.coroutines.Job? = null
+
     fun loadTransferHistory() {
+        historyJob?.cancel()
         currentPage = 1
         hasMore = true
-        viewModelScope.launch {
+        historyJob = viewModelScope.launch {
             _isLoading.value = true
             _errorMessage.value = null
             fetchHistory(isLoadMore = false)
@@ -195,7 +201,7 @@ class FileTransferListViewModel : ViewModel() {
      */
     fun loadMore() {
         if (!hasMore || _isLoading.value) return
-        viewModelScope.launch {
+        historyJob = viewModelScope.launch {
             _isLoading.value = true
             fetchHistory(isLoadMore = true)
             _isLoading.value = false
@@ -209,14 +215,15 @@ class FileTransferListViewModel : ViewModel() {
         )
 
         val result = FileApi.getDownloadHistory(req)
+        kotlin.coroutines.coroutineContext.ensureActive()
 
         result.onSuccess { response ->
             if (response.code == 200 && response.data != null) {
-                val newItems = response.data.list.map { it.toTransferItem() }
+                val newItems = response.data.list.take(pageSize).map { it.toTransferItem() }
                 _total.value = response.data.total
 
                 _transferItems.value = if (isLoadMore) {
-                    _transferItems.value + newItems
+                    (_transferItems.value + newItems).distinctBy { it.id }
                 } else {
                     // 合并 WebSocket 实时添加的记录（避免覆盖）
                     val existingIds = newItems.map { it.id }.toSet()
@@ -224,7 +231,7 @@ class FileTransferListViewModel : ViewModel() {
                     newItems + wsItems
                 }
 
-                hasMore = _transferItems.value.size < response.data.total
+                hasMore = newItems.isNotEmpty() && currentPage.toLong() * pageSize < response.data.total
                 if (hasMore) currentPage++
 
                 Log.d(TAG, "加载下载历史: ${newItems.size} 条, 总计 ${response.data.total}")
@@ -306,7 +313,8 @@ class FileTransferListViewModel : ViewModel() {
     }
 
     fun getFilteredAndSortedItems(): List<FileTransferItem> {
-        var items = _transferItems.value
+        val localIds = _transferItems.value.filter { it.sourceDownloadId != null }.mapNotNull { it.historyId }.toSet()
+        var items = _transferItems.value.filterNot { it.sourceDownloadId == null && it.id in localIds }
 
         _filterStatus.value?.let { status ->
             items = items.filter { it.status == status }
@@ -321,7 +329,7 @@ class FileTransferListViewModel : ViewModel() {
             SortBy.SIZE_DESC -> items.sortedByDescending { it.size }
         }
 
-        return items
+        return items.sortedBy { it.sourceDownloadId == null }
     }
 
     // ==================== 传输操作 ====================
@@ -378,6 +386,7 @@ class FileTransferListViewModel : ViewModel() {
 
     // 进入多选模式（长按触发）
     fun enterMultiSelect(item: FileTransferItem) {
+        if (item.sourceDownloadId != null) return
         _isMultiSelect.value = true
         _selectedItems.value = listOf(item)
     }
@@ -390,6 +399,7 @@ class FileTransferListViewModel : ViewModel() {
 
     // 切换单项选中状态
     fun toggleSelectItem(item: FileTransferItem) {
+        if (item.sourceDownloadId != null) return
         val current = _selectedItems.value
         _selectedItems.value = if (current.any { it.id == item.id }) {
             current.filter { it.id != item.id }
@@ -404,14 +414,14 @@ class FileTransferListViewModel : ViewModel() {
 
     // 全选
     fun selectAll() {
-        _selectedItems.value = _transferItems.value.toList()
+        _selectedItems.value = getFilteredAndSortedItems().filter { it.sourceDownloadId == null }
     }
 
     // 删除选中项
     fun deleteSelected() {
-        val ids = _selectedItems.value.map { it.id }
+        val ids = _selectedItems.value.filter { it.sourceDownloadId == null }.map { it.id }
         exitMultiSelect()
-        deleteDownloadHistory(ids)
+        if (ids.isNotEmpty()) deleteDownloadHistory(ids)
     }
 
     companion object {
@@ -424,14 +434,14 @@ class FileTransferListViewModel : ViewModel() {
 /**
  * 后端下载状态 → 前端 FileTransferStatus
  */
-private fun mapDownloadStatus(status: String): FileTransferStatus {
+internal fun mapDownloadStatus(status: String): FileTransferStatus {
     return when (status) {
-        "pending" -> FileTransferStatus.WAITING
-        "downloading" -> FileTransferStatus.TRANSFERRING
+        // 历史和 WS 事件没有本机任务句柄，不能据此推断仍在传输。
+        "pending", "downloading" -> FileTransferStatus.UNCONFIRMED
         "completed" -> FileTransferStatus.COMPLETED
         "failed" -> FileTransferStatus.FAILED
         "cancelled" -> FileTransferStatus.CANCELLED
-        else -> FileTransferStatus.WAITING
+        else -> FileTransferStatus.UNCONFIRMED
     }
 }
 
@@ -479,7 +489,8 @@ data class FileTransferItem(
     val endTime: Long? = null,
     val errorMessage: String? = null,
     /** 活跃下载对应的 Controller downloadId；历史记录项为 null。用于操作转发回 Controller。 */
-    val sourceDownloadId: String? = null
+    val sourceDownloadId: String? = null,
+    val historyId: Int? = null
 )
 
 enum class SortBy(val displayName: String) {

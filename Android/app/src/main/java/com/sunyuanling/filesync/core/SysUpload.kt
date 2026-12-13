@@ -17,6 +17,14 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+internal class UploadRoutes {
+    private val entries = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    fun accepted(path: String?, code: Int?, base: String?): Int? {
+        if (path != "/file/upload/chunk" || code != 200 || base.isNullOrBlank()) return null
+        return if (entries.add(base.trimEnd('/'))) entries.size else null
+    }
+}
+
 /** JNI event adapter. Rust owns upload execution; Kotlin owns HTTP, lifecycle and preferences. */
 object SysUpload {
     private external fun nativeBridgeVersion(): Int
@@ -50,6 +58,8 @@ object SysUpload {
         val job = nativeStart(input.toString())
         check(job != 0L) { "sys_core 上传任务创建失败" }
         val calls = mutableMapOf<Long, Job>()
+        // 仅计入本次实际收到成功分片响应的入口。排除探测、初始化和收尾。
+        val routes = UploadRoutes()
         try {
             coroutineScope {
                 while (true) {
@@ -66,6 +76,9 @@ object SysUpload {
                                             probe(event.getValue("url").jsonPrimitive.content)
                                             buildJsonObject { put("code", 200); put("message", ""); put("data", JsonNull) }
                                         } else request(job, id, event, token, options.deviceId)
+                                        routes.accepted(event["path"]?.jsonPrimitive?.content,
+                                            response["code"]?.jsonPrimitive?.intOrNull,
+                                            event["base_url"]?.jsonPrimitive?.content)?.let(options.onRouteCount)
                                         buildJsonObject { put("response", response) }
                                     } catch (ce: CancellationException) { throw ce }
                                       catch (e: Exception) { buildJsonObject { put("error", e.message ?: "HTTP 请求失败") } }

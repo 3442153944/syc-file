@@ -13,6 +13,8 @@ enum class FileTransferStatus(val displayName: String) {
      * 传输中 - 文件正在传输
      */
     TRANSFERRING("传输中"),
+    VERIFYING("校验中"),
+    UNCONFIRMED("未确认"),
 
     /**
      * 已暂停 - 传输已暂停，可以恢复
@@ -38,7 +40,7 @@ enum class FileTransferStatus(val displayName: String) {
      * 是否为活跃状态（正在传输或等待中）
      */
     val isActive: Boolean
-        get() = this == WAITING || this == TRANSFERRING
+        get() = this == WAITING || this == TRANSFERRING || this == VERIFYING
 
     /**
      * 是否为终止状态（完成、失败或取消）
@@ -74,7 +76,7 @@ enum class FileTransferStatus(val displayName: String) {
      * 是否可以删除记录
      */
     val canDelete: Boolean
-        get() = isTerminated
+        get() = isTerminated || this == UNCONFIRMED
 
     /**
      * 是否成功完成
@@ -100,7 +102,7 @@ enum class FileTransferStatus(val displayName: String) {
          * 获取所有可过滤的状态（用于UI筛选）
          */
         fun getFilterableStatuses(): List<FileTransferStatus> {
-            return listOf(WAITING, TRANSFERRING, PAUSED, COMPLETED, FAILED, CANCELLED)
+            return entries.toList()
         }
 
         /**

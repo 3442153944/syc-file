@@ -1,69 +1,81 @@
 ﻿<#
 .SYNOPSIS
-  Windows 一键部署后端（构建 sys_core + Go 二进制、生成配置、起 redis、启动后端）。
-
-.USAGE
-  powershell -NoProfile -File new_server\deploy-win.ps1 -Force
-  powershell -NoProfile -File new_server\deploy-win.ps1 -SkipBuild -NoSupervisor -Force
-  powershell -NoProfile -File new_server\deploy-win.ps1 -ConfigPath D:\config.yaml -Force
-
+  构建 Windows 后端，更新安装文件并重启 NSSM 服务 FileSyncBackend。
+.EXAMPLE
+  powershell -NoProfile -File new_server\deploy-win.ps1 -SkipGui
+.EXAMPLE
+  powershell -NoProfile -File new_server\deploy-win.ps1 -ConfigPath D:\config.yaml
 .NOTES
-  - 默认从生产 VM（ssh vm）读取 config.yaml 作为源，改写成 Windows 本机配置；密钥保留、不打印。
-  - 默认启用 supervisor（frpc×3 + ddns-go）；本地首验用 -NoSupervisor，避免和 Linux 生产抢隧道。
-  - 数据库不在这里处理（已迁移好）；nginx（宝塔）已反代 localhost:<port>。
+  默认保留安装目录的配置。-Force 仅兼容旧调用，不会强杀进程。
 #>
 [CmdletBinding()]
 param(
     [string]$InstallDir = 'E:\fileSynchronization\syc-file-win',
-    [int]$Port = 8991,
+    [ValidateRange(1,65535)][int]$Port = 8991,
     [switch]$SkipBuild,
     [switch]$Force,
     [string]$ConfigPath = '',
-    [string]$NodeName = 'win-home',
-    [switch]$NoSupervisor,
     [switch]$SkipGui,
     [string]$QtDir = 'C:\Qt\6.9.3\mingw_64',
-    [switch]$SkipTools,
-    [string]$ProdHost = 'vm',
-    [string]$FrpcExe = 'E:\内网穿透\frp\frpc.exe',
-    [string]$DdnsExe = 'F:\proxy\ddns\ddns-go.exe',
-    [string]$CloudflaredExe = 'C:\Program Files (x86)\cloudflared\cloudflared.exe'
+    [switch]$SkipTools
 )
 
 $ErrorActionPreference = 'Stop'
 $Repo = Split-Path $PSScriptRoot
-$InstallDir = [IO.Path]::GetFullPath($InstallDir)
+$InstallDir = (Resolve-Path -LiteralPath $InstallDir).ProviderPath.TrimEnd('\')
+$serviceName = 'FileSyncBackend'
+$exe = Join-Path $InstallDir 'syc-file.exe'
+$configFile = Join-Path $InstallDir 'config\config.yaml'
+$pingUrl = "http://127.0.0.1:$Port/v1/ping"
 
-function Step([string]$m) { Write-Host "`n==> $m" -ForegroundColor Cyan }
-function Info([string]$m) { Write-Host "    $m" -ForegroundColor Gray }
-function Ok([string]$m) { Write-Host "  [ok] $m" -ForegroundColor Green }
-function Warn([string]$m) { Write-Host "  [!] $m" -ForegroundColor Yellow }
-function Die([string]$m) { Write-Host "  [x] $m" -ForegroundColor Red; exit 1 }
+function Step([string]$m) { Write-Host $m -ForegroundColor Cyan }
+function Ok([string]$m) { Write-Host $m -ForegroundColor Green }
+function Die([string]$m) { throw $m }
 
-$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
-            [Environment]::GetEnvironmentVariable('Path', 'User') + ';' +
-            (Join-Path $env:USERPROFILE '.cargo\bin')
-
-# ── 1. 环境检查 + 目录 ───────────────────────────────────────
-Step '环境检查'
-$goCmd = Get-Command go -ErrorAction SilentlyContinue
-$go = if ($goCmd) { $goCmd.Source } elseif (Test-Path 'C:\Program Files\Go\bin\go.exe') { 'C:\Program Files\Go\bin\go.exe' } else { $null }
-if (-not $go) { Die '找不到 go.exe' }
-if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) { Die '找不到 gcc（需要 MinGW-w64）' }
-if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Die '找不到 cargo（Rust 工具链）' }
-Ok "go: $go"
-if ((Get-Service -Name 'mysql' -ErrorAction SilentlyContinue).Status -eq 'Running') { Ok 'MySQL 运行中' } else { Warn 'MySQL 未运行' }
-$nginxSvc = Get-Service -Name 'nginx' -ErrorAction SilentlyContinue
-if ($nginxSvc) { Ok "nginx: $($nginxSvc.Status)" } else { Warn '找不到 nginx 服务' }
-
-Step "准备安装目录 $InstallDir"
-foreach ($d in @($InstallDir, (Join-Path $InstallDir 'config'), (Join-Path $InstallDir 'deploy\frp'),
-                 (Join-Path $InstallDir 'deploy\ddns'), (Join-Path $InstallDir 'log'), (Join-Path $InstallDir 'static\avatar'))) {
-    New-Item -ItemType Directory -Force -Path $d | Out-Null
+function Assert-ServiceTarget {
+    $null = Get-Service -Name $serviceName
+    $params = Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$serviceName\Parameters" -Name Application,AppDirectory
+    if ($params.Application.Trim('"') -ne $exe -or $params.AppDirectory.Trim('"').TrimEnd('\') -ne $InstallDir) {
+        throw "$serviceName 注册的程序或工作目录与 $InstallDir 不匹配"
+    }
 }
 
-# ── 2. 构建 ─────────────────────────────────────────────────
-if (-not $SkipBuild) {
+function Test-BackendOwner {
+    $listeners = @(Get-NetTCPConnection -State Listen | Where-Object LocalPort -eq $Port |
+        Select-Object -ExpandProperty OwningProcess -Unique)
+    if (!$listeners.Count) { return $false }
+    $svc = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+    $child = Get-CimInstance Win32_Process -Filter "ProcessId=$($listeners[0])"
+    if ($listeners.Count -ne 1 -or !$svc.ProcessId -or $child.ParentProcessId -ne $svc.ProcessId -or $child.ExecutablePath -ne $exe) {
+        throw "端口 $Port 未由 $serviceName 的后端独占，拒绝继续"
+    }
+    return $true
+}
+
+function Stop-Backend {
+    $svc = Get-Service -Name $serviceName
+    if ($svc.Status -ne 'Stopped') {
+        Stop-Service -Name $serviceName
+        $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+    }
+}
+
+function Start-Backend {
+    Start-Service -Name $serviceName
+    $deadline = (Get-Date).AddSeconds(60)
+    do {
+        Start-Sleep -Seconds 1
+        if ((Get-Service -Name $serviceName).Status -eq 'Stopped') { break }
+        if (!(Test-BackendOwner)) { continue }
+        try { $r = Invoke-RestMethod -Uri $pingUrl -TimeoutSec 2 } catch { continue }
+        if ($r.code -eq 200 -and (Get-Service -Name $serviceName).Status -eq 'Running') { return }
+    } while ((Get-Date) -lt $deadline)
+    throw "$serviceName 启动失败或 $pingUrl 健康检查未通过"
+}
+
+function Build-Backend {
+    $go = (Get-Command go).Source
+    $null = Get-Command gcc,cargo
     Step '构建 sys_core'
     $sysCoreBuild = Join-Path $Repo 'sys_core\build.ps1'
     if (-not (Test-Path $sysCoreBuild)) { Die "找不到 $sysCoreBuild" }
@@ -81,7 +93,7 @@ if (-not $SkipBuild) {
     $env:CC = 'gcc'
     Push-Location $PSScriptRoot
     try {
-        & $go build -ldflags "-X syc-file/pkg/synccore.CoreArchiveSHA256=$coreSha" -trimpath -o (Join-Path $InstallDir 'syc-file.exe') ./cmd
+        & $go build -ldflags "-X syc-file/pkg/synccore.CoreArchiveSHA256=$coreSha" -trimpath -o (Join-Path $stage 'syc-file.exe') ./cmd
         if ($LASTEXITCODE -ne 0) { Die "go build 失败 ($LASTEXITCODE)" }
     } finally { Pop-Location }
     Ok 'syc-file.exe 构建完成'
@@ -111,299 +123,90 @@ if (-not $SkipBuild) {
         & $cmakeCmd.Source --build $uiBuild
         if ($LASTEXITCODE -ne 0) { Die "桌面控制台构建失败 ($LASTEXITCODE)" }
 
-        $uiDist = Join-Path $serverUi 'dist'
-        if (Test-Path $uiDist) { Remove-Item $uiDist -Recurse -Force }
-        New-Item -ItemType Directory -Path $uiDist | Out-Null
+        $uiDist = $stage
         Copy-Item (Join-Path $uiBuild 'syc-file-gui.exe') $uiDist
         & (Join-Path $qtBin 'windeployqt.exe') --release --no-translations --compiler-runtime --dir $uiDist (Join-Path $uiDist 'syc-file-gui.exe')
         if ($LASTEXITCODE -ne 0) { Die "windeployqt 失败 ($LASTEXITCODE)" }
         Remove-Item (Join-Path $uiDist 'opengl32sw.dll'), (Join-Path $uiDist 'D3Dcompiler_47.dll') -Force -ErrorAction SilentlyContinue
 
-        # 更新前先结束在跑的托盘进程，否则 exe 被占用。
-        Get-Process -Name 'syc-file-gui' -ErrorAction SilentlyContinue | ForEach-Object { & taskkill /PID $_.Id /T /F 2>&1 | Out-Null }
-        Start-Sleep -Milliseconds 800
-        Get-ChildItem $uiDist -Recurse -File | ForEach-Object {
-            $rel = $_.FullName.Substring($uiDist.Length + 1)
-            $targetPath = Join-Path $InstallDir $rel
-            $targetDir = Split-Path $targetPath -Parent
-            if (-not (Test-Path $targetDir)) { New-Item -ItemType Directory -Path $targetDir -Force | Out-Null }
-            Copy-Item $_.FullName $targetPath -Force
-        }
-        Ok 'syc-file-gui.exe（Qt6）构建并部署完成'
-    }} else {
-    Step '跳过构建'
-    if (-not (Test-Path (Join-Path $InstallDir 'syc-file.exe'))) { Die '安装目录没有 syc-file.exe，不能 -SkipBuild' }
-}
-
-# ── 3. 配置生成 ─────────────────────────────────────────────
-Step '生成配置 config\config.yaml'
-$sourceLines = $null
-if ($ConfigPath) {
-    if (-not (Test-Path $ConfigPath)) { Die "找不到 -ConfigPath: $ConfigPath" }
-    $sourceLines = @(Get-Content -LiteralPath $ConfigPath -Encoding UTF8)
-    Info "配置源: 本地 $ConfigPath"
-} else {
-    Info "配置源: ssh ${ProdHost}:/mnt/data/project/new_server/config/config.yaml"
-    $remote = & ssh -o BatchMode=yes -o ConnectTimeout=8 $ProdHost 'cat /mnt/data/project/new_server/config/config.yaml' 2>$null
-    if ($LASTEXITCODE -ne 0 -or -not $remote) { Die '读取生产配置失败（ssh vm 不可用），可用 -ConfigPath 指定本地配置' }
-    $sourceLines = @($remote)
-}
-if ($sourceLines.Count -lt 10) { Die '配置源内容异常（太短）' }
-
-$out = New-Object 'System.Collections.Generic.List[string]'
-$section = ''
-$inAllowedPaths = $false
-$vpnSkip = $false
-$serverModeSeen = $false
-$supervisorDone = $false
-$supervisorLines = @(
-    'supervisor:',
-    ('  enabled: ' + $(if ($NoSupervisor) { 'false' } else { 'true' })),
-    '  log_dir: .\log\supervisor',
-    '  processes:',
-    '    - name: frpc-ddns',
-    '      enabled: true',
-    ("      command: '" + $FrpcExe + "'"),
-    '      args: ["-c", "deploy/frp/frpc.toml"]',
-    '      skip_if_running: true',
-    '      restart_delay_seconds: 10',
-    '    - name: frpc-tokyo',
-    '      enabled: true',
-    ("      command: '" + $FrpcExe + "'"),
-    '      args: ["-c", "deploy/frp/frpc_akile.toml"]',
-    '      skip_if_running: true',
-    '      restart_delay_seconds: 10',
-    '    - name: frpc-newyork',
-    '      enabled: true',
-    ("      command: '" + $FrpcExe + "'"),
-    '      args: ["-c", "deploy/frp/frpc_ny.toml"]',
-    '      skip_if_running: true',
-    '      restart_delay_seconds: 10',
-    '    - name: ddns-go',
-    '      enabled: true',
-    ("      command: '" + $DdnsExe + "'"),
-    '      args: ["-c", "deploy/ddns/ddns_go_config.yaml"]',
-    '      skip_if_running: true',
-    '      restart_delay_seconds: 30',
-    '    - name: cloudflared',
-    '      enabled: true',
-    ("      command: '" + $CloudflaredExe + "'"),
-    '      args: ["--no-autoupdate", "tunnel", "run", "--token-file", "C:/ProgramData/cloudflared/token"]',
-    '      skip_if_running: true',
-    '      restart_delay_seconds: 10',
-    '    - name: frpc-ali',
-    '      enabled: true',
-    ("      command: '" + $FrpcExe + "'"),
-    '      args: ["-c", "deploy/frp/dsh.toml"]',
-    '      skip_if_running: true',
-    '      restart_delay_seconds: 10'
-)
-
-$i = 0
-while ($i -lt $sourceLines.Count) {
-    $line = $sourceLines[$i]
-    if ($line -match '^([A-Za-z_][A-Za-z0-9_]*):\s*$') {
-        $section = $matches[1]
-        $inAllowedPaths = $false
-        $vpnSkip = $false
-        $i++
-        if ($section -eq 'vpn') { $vpnSkip = $true; continue }
-        if ($section -eq 'supervisor') {
-            foreach ($l in $supervisorLines) { $out.Add($l) }
-            $supervisorDone = $true
-            while ($i -lt $sourceLines.Count -and $sourceLines[$i] -notmatch '^[A-Za-z_][A-Za-z0-9_]*:\s*$') { $i++ }
-            continue
-        }
-        $out.Add($line)
-        continue
-    }
-    if ($vpnSkip) { $i++; continue }
-
-    switch ($section) {
-        'db' {
-            if ($line -match '^  host:') { $line = '  host: 127.0.0.1' }
-            elseif ($line -match '^  port:') { $line = '  port: 3306' }
-            elseif ($line -match '^  name:') { $line = '  name: syncfile' }
-        }
-        'redis' {
-            if ($line -match '^  host:') { $line = '  host: 127.0.0.1' }
-            elseif ($line -match '^  port:') { $line = '  port: 6379' }
-            elseif ($line -match '^  password:') { $line = '  password: ""' }
-        }
-        'log' {
-            if ($line -match '^  path:') { $line = '  path: .\log' }
-        }
-        'server' {
-            if ($line -match '^  port:') { $line = "  port: $Port" }
-            elseif ($line -match '^  name:') { $line = "  name: `"$NodeName`"" }
-            elseif ($line -match '^  mode:') { $line = '  mode: dev'; $serverModeSeen = $true }
-        }
-        'file' {
-            if ($line -match '^  allowed_paths:') {
-                $out.Add('  allowed_paths:')
-                foreach ($p in @('D:', 'E:', 'F:', 'G:')) { $out.Add("    - `"$p`"") }
-                $inAllowedPaths = $true
-                $i++
-                continue
-            } elseif ($inAllowedPaths -and $line -match '^    - ') {
-                $i++
-                continue
-            } elseif ($inAllowedPaths) {
-                $inAllowedPaths = $false
-            }
-            if ($line -match '^    base_path:') { $line = '    base_path: "file_sync"' }
-        }
-        'share' {
-            if ($line -match '^  temp_path:') { $line = '  temp_path: "F:/file_sync/share_temp/"' }
-        }
-        'quick_share' {
-            if ($line -match '^  base_path:') { $line = '  base_path: "F:/file_sync/quickshare/"' }
-        }
-        'sync' {
-            if ($line -match '^  sync_catalogue:') { $line = '  sync_catalogue: "F:/file_sync/sync/"' }
-        }
-    }
-    $out.Add($line)
-    $i++
-}
-if (-not $supervisorDone) { foreach ($l in $supervisorLines) { $out.Add($l) } }
-# 去重：允许块只保留一份（源里/替换逻辑可能产生重复的空 allowed_paths 头）
-$dedup = New-Object 'System.Collections.Generic.List[string]'
-$seenAllowed = $false
-foreach ($l in $out) {
-    if ($l -match '^  allowed_paths:\s*$') {
-        if ($seenAllowed) { continue }
-        $seenAllowed = $true
-    }
-    $dedup.Add($l)
-}
-$out = $dedup
-if (-not $serverModeSeen) {
-    for ($k = 0; $k -lt $out.Count; $k++) {
-        if ($out[$k] -match '^server:\s*$') { $out.Insert($k + 1, '  mode: dev'); break }
     }
 }
-$config = ($out -join "`r`n") + "`r`n"
 
-# GUI 段：后端读 enabled/ui_path（启动后自动拉起控制台），其余字段控制台自己读。
-if ($config -notmatch '(?m)^gui:') {
-    $guiLines = @(
-        '',
-        '# 桌面控制台（syc-file-gui.exe）。后端读 enabled/ui_path；其余字段控制台自己读。',
-        'gui:',
-        '  enabled: true                  # 后端启动后自动拉起控制台',
-        '  ui_path: ""                    # 空 = 与后端同目录的 syc-file-gui.exe',
-        '  start_minimized: true          # 启动只驻留托盘',
-        '  backend_path: ""               # 空 = GUI 同目录的 syc-file.exe',
-        '  backend_workdir: ""            # 空 = backend_path 所在目录'
-    )
-    $config = $config + ($guiLines -join "`r`n") + "`r`n"
-} elseif ($config -notmatch '(?m)^\s+ui_path:') {
-    # 老配置补 ui_path（保持原 gui 段其余键不动）
-    $config = [regex]::Replace($config, '(?m)^gui:\s*$', "gui:`r`n  ui_path: `"`"")
-}
-
-if ($config -notmatch '(?m)^db:' -or $config -notmatch '(?m)^redis:' -or $config -notmatch '(?m)^auth:') { Die '生成配置缺少 db/redis/auth 段' }
-
-$configPathOut = Join-Path $InstallDir 'config\config.yaml'
-if (Test-Path $configPathOut) {
-    Copy-Item $configPathOut (Join-Path $InstallDir ('config\config.yaml.bak-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))) -Force
-}
-[IO.File]::WriteAllText($configPathOut, $config, (New-Object Text.UTF8Encoding($false)))
-Ok "已生成 $configPathOut（db/redis -> 127.0.0.1，密钥保留未打印）"
-
-# ── 4. 运行时配置 + 工具 ─────────────────────────────────────
-Step '复制 frpc/ddns-go 运行时配置'
-$deploySrc = Join-Path $PSScriptRoot 'deploy'
-$copied = 0
-foreach ($rel in @('frp\frpc.toml', 'frp\frpc_akile.toml', 'frp\frpc_ny.toml', 'frp\dsh.toml', 'ddns\ddns_go_config.yaml')) {
-    $src = Join-Path $deploySrc $rel
-    if (Test-Path $src) {
-        Copy-Item $src (Join-Path $InstallDir ('deploy\' + $rel)) -Force
-        $copied++
-    } else {
-        Warn "缺少运行时配置 $src"
+function Install-Backend {
+    Assert-ServiceTarget
+    $null = Test-BackendOwner
+    $wasRunning = (Get-Service -Name $serviceName).Status -eq 'Running'
+    $stageRoot = (Get-Item -LiteralPath $stage).FullName + '\'
+    $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force)
+    foreach ($file in $files) {
+        if (!$file.FullName.StartsWith($stageRoot, [StringComparison]::OrdinalIgnoreCase)) { throw '临时文件路径异常' }
     }
-}
-Ok "已复制 $copied 个运行时配置"
-if (-not $SkipTools) {
-    Step '检查 frpc/ddns-go'
-    if (-not (Test-Path $FrpcExe)) { Die "找不到 frpc.exe: $FrpcExe（可用 -FrpcExe 指定）" }
-    if (-not (Test-Path $DdnsExe)) { Die "找不到 ddns-go.exe: $DdnsExe（可用 -DdnsExe 指定）" }
-    Ok 'frpc.exe / ddns-go.exe 已就绪'
-}
-
-# ── 5. redis ────────────────────────────────────────────────
-Step '确保 redis 运行'
-$redisUp = $false
-try { Start-Service redis -ErrorAction Stop; $redisUp = $true } catch { }
-if (-not $redisUp -and (Get-NetTCPConnection -LocalPort 6379 -State Listen -ErrorAction SilentlyContinue)) { $redisUp = $true }
-if (-not $redisUp) {
-    $redisExe = 'E:\BtSoft\redis\redis-server.exe'
-    if (Test-Path $redisExe) {
-        Start-Process -FilePath $redisExe -ArgumentList 'redis.windows.conf' -WorkingDirectory 'E:\BtSoft\redis' -WindowStyle Hidden | Out-Null
-        for ($n = 0; $n -lt 20; $n++) {
-            Start-Sleep -Milliseconds 250
-            if (Get-NetTCPConnection -LocalPort 6379 -State Listen -ErrorAction SilentlyContinue) { $redisUp = $true; break }
-        }
-    }
-}
-if ($redisUp) { Ok 'redis 监听 6379' } else { Die 'redis 未启动（管理员: Start-Service redis，或手动跑 E:\BtSoft\redis\redis-server.exe）' }
-
-# ── 6. 端口冲突 ─────────────────────────────────────────────
-Step "检查端口 $Port"
-$listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($listener) {
-    $proc = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
-    $name = if ($proc) { $proc.ProcessName } else { 'unknown' }
-    if ($proc -and $name -match '^syc-file') {
-        if ($Force) {
-            Stop-Process -Id $proc.Id -Force
-            Start-Sleep -Seconds 1
-            Ok "已停止旧后端 $name (pid $($proc.Id))"
-        } else {
-            Die "端口 $Port 被旧后端 $name (pid $($proc.Id)) 占用；加 -Force 自动停止"
-        }
-    } else {
-        Die "端口 $Port 被 $name (pid $($proc.Id)) 占用，请先处理"
-    }
-} else {
-    Ok "端口 $Port 空闲"
-}
-
-# ── 7. 启动 + 健康检查 ─────────────────────────────────────
-Step '启动后端'
-$exe = Join-Path $InstallDir 'syc-file.exe'
-$proc = Start-Process -FilePath $exe -WorkingDirectory $InstallDir -WindowStyle Hidden -PassThru
-$pingUrl = "http://127.0.0.1:$Port/v1/ping"
-$healthy = $false
-for ($n = 0; $n -lt 60; $n++) {
-    Start-Sleep -Seconds 1
-    if ($proc.HasExited) { break }
+    $changes = [System.Collections.Stack]::new()
+    $backup = Join-Path $InstallDir ('backup-' + [guid]::NewGuid().ToString('N'))
+    Step "停止 $serviceName"
+    Stop-Backend
     try {
-        $r = Invoke-RestMethod -Uri $pingUrl -TimeoutSec 2
-        if ($r.code -eq 200) { $healthy = $true; break }
-    } catch { }
+        foreach ($file in $files) {
+            $rel = $file.FullName.Substring($stageRoot.Length)
+            $target = Join-Path $InstallDir $rel
+            $old = $null
+            if (Test-Path -LiteralPath $target -PathType Leaf) {
+                $old = Join-Path $backup $rel
+                $null = [IO.Directory]::CreateDirectory((Split-Path $old))
+                [IO.File]::Replace($file.FullName, $target, $old)
+            } else {
+                $null = [IO.Directory]::CreateDirectory((Split-Path $target))
+                [IO.File]::Move($file.FullName, $target)
+            }
+            $changes.Push(@{Target=$target; Old=$old; Source=$file.FullName})
+        }
+        Start-Backend
+    } catch {
+        $failure = $_
+        Write-Warning "部署失败，恢复原文件。备份位置 $backup"
+        Stop-Backend
+        while ($changes.Count) {
+            $item = $changes.Pop()
+            if ($item.Old) {
+                [IO.File]::Replace($item.Old, $item.Target, $item.Source)
+            } else {
+                [IO.File]::Move($item.Target, $item.Source)
+            }
+        }
+        if ($wasRunning) { Start-Backend }
+        throw $failure
+    }
+    if (Test-Path -LiteralPath $backup) { Ok "旧文件备份 $backup" }
+    Ok "$serviceName 已运行，$pingUrl 正常"
 }
-if (-not $healthy) {
-    Write-Host "`n启动失败，最近日志：" -ForegroundColor Red
-    $logFile = Join-Path $InstallDir 'log\server.log'
-    if (Test-Path $logFile) { Get-Content $logFile -Tail 40 }
-    if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
-    exit 1
+
+Assert-ServiceTarget
+if (!$ConfigPath -and !(Test-Path -LiteralPath $configFile -PathType Leaf)) {
+    throw '安装目录缺少 config\config.yaml，请用 -ConfigPath 指定完整的 Windows 配置'
 }
-Ok "后端已启动 pid=$($proc.Id)，$pingUrl 正常"
-Write-Host ''
-Write-Host '部署完成。' -ForegroundColor Green
-Write-Host "  安装目录 : $InstallDir"
-Write-Host "  端口     : $Port（nginx 已反代 localhost:$Port）"
-Write-Host "  日志     : $InstallDir\log\server.log"
-if (-not $SkipGui -and (Test-Path (Join-Path $InstallDir 'syc-file-gui.exe'))) {
-    Write-Host "  控制台   : $InstallDir\syc-file-gui.exe（托盘常驻，管配置/日志/启停；关掉不影响后端）"
+if ($SkipBuild -and !(Test-Path -LiteralPath $exe -PathType Leaf)) { throw '缺少已安装的 syc-file.exe' }
+$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' +
+            [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path + ';' +
+            (Join-Path $env:USERPROFILE '.cargo\bin')
+$stage = Join-Path $InstallDir ('.deploy-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $stage
+try {
+    if (!$SkipBuild) { Build-Backend }
+    if ($ConfigPath) {
+        $null = New-Item -ItemType Directory -Path (Join-Path $stage 'config')
+        $candidate = Join-Path $stage 'config\config.yaml'
+        Copy-Item -LiteralPath $ConfigPath -Destination $candidate
+        Push-Location $PSScriptRoot
+        try {
+            & go run ./tools/checkconfig $candidate $Port
+            if ($LASTEXITCODE -ne 0) { throw '配置校验失败，请检查 YAML、必需字段和端口' }
+        } finally { Pop-Location }
+    } else {
+        Ok '保留安装目录现有配置'
+    }
+    Install-Backend
+} finally {
+    if ((Split-Path $stage) -eq $InstallDir -and (Split-Path $stage -Leaf) -match '^\.deploy-[a-f0-9]{32}$') {
+        Remove-Item -LiteralPath $stage -Recurse -Force
+    }
 }
-if ($NoSupervisor) { Write-Host '  supervisor: 未启用（-NoSupervisor）' -ForegroundColor Yellow }
-Write-Host ''
-Write-Host '下一步：'
-Write-Host '  web      : powershell -NoProfile -File deploy.ps1 -Target web -Build'
-Write-Host '  Android  : powershell -NoProfile -File deploy.ps1 -Target android'
-Write-Host '  Harmony  : powershell -NoProfile -File deploy.ps1 -Target harmony'

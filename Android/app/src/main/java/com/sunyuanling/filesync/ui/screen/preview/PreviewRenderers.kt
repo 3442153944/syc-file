@@ -54,6 +54,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.compose.material3.Button
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -72,19 +76,44 @@ import java.io.File
 // ==================== 视频 / 音频（Media3 ExoPlayer 流式） ====================
 
 @androidx.annotation.OptIn(UnstableApi::class)
+internal fun previewPlayer(context: android.content.Context): ExoPlayer =
+    ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true)).build()
+
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun MediaPreview(url: String, isVideo: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    var error by remember(url) { mutableStateOf<String?>(null) }
+    var buffering by remember(url) { mutableStateOf(true) }
     val exoPlayer = remember(url) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(url))
-            prepare()
-            playWhenReady = false
-        }
+        previewPlayer(context)
     }
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                buffering = playbackState == Player.STATE_BUFFERING
+            }
 
-    DisposableEffect(url) {
-        onDispose { exoPlayer.release() }
+            override fun onPlayerError(e: PlaybackException) {
+                buffering = false
+                error = when (e.errorCode) {
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "网络连接失败，请重试"
+                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "视频请求失败，请检查登录状态和文件权限"
+                    PlaybackException.ERROR_CODE_DECODING_FAILED,
+                    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> "设备无法解码该视频"
+                    else -> "无法播放（${e.errorCodeName}）"
+                }
+            }
+        }
+        exoPlayer.addListener(listener)
+        exoPlayer.setMediaItem(MediaItem.fromUri(url))
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+        onDispose {
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
     }
 
     Box(
@@ -106,13 +135,26 @@ fun MediaPreview(url: String, isVideo: Boolean, modifier: Modifier = Modifier) {
                     }
                 }
             },
+            update = { it.player = exoPlayer },
             modifier = if (isVideo) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
         )
-        if (!isVideo) {
+        if (error != null) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(error.orEmpty(), color = androidx.compose.ui.graphics.Color.White)
+                Button(onClick = {
+                    error = null
+                    buffering = true
+                    exoPlayer.prepare()
+                    exoPlayer.play()
+                }) { Text("重新播放") }
+            }
+        } else if (buffering) {
+            CircularProgressIndicator()
+        } else if (!isVideo) {
             Text(
                 text = "♪",
                 fontSize = 96.sp,
-                color = androidx.compose.ui.graphics.Color(0xFF666666),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 120.dp)
             )
         }
@@ -143,7 +185,7 @@ fun PdfPreview(file: File, modifier: Modifier = Modifier) {
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(androidx.compose.ui.graphics.Color(0xFF303030))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {

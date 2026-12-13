@@ -29,8 +29,12 @@ data class ShareTask(
     val id: String, val name: String, val path: String, val size: Long,
     val owner: Long, val base: String, val realm: String = base, val uploadId: String = "",
     val state: String = "等待", val sent: Long = 0, val error: String = "",
-    val result: ShareLink? = null
-)
+    val result: ShareLink? = null,
+    val routeCount: Int = 0
+) {
+    val running get() = state == "正在暂存" || state == "等待" || state == "上传中"
+    val percent get() = if (size <= 0) null else (sent.toDouble() * 100 / size).toInt().coerceIn(0, 100)
+}
 
 /** 备用入口必须是无凭证的 HTTP(S) 地址，路径保留反代前缀。 */
 fun normalizeShareBase(value: String): String {

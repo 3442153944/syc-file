@@ -61,6 +61,7 @@ data class DownloadItem(
 
     /** 下载历史记录ID */
     val historyId: Int? = null,
+    val verifying: Boolean = false,
 
     /** 创建时间 */
     val createTime: Long = System.currentTimeMillis(),

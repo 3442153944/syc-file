@@ -42,10 +42,7 @@ class SyncStatusViewModel : ViewModel() {
         }
     }
 
-    override fun onCleared() {
-        super.onCleared()
-        WebSocketManager.disconnect()
-    }
+    // WS 的生命周期由应用层管理，销毁页面时只取消本页的订阅。
 }
 
 sealed class SyncStatus {

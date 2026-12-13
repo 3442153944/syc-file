@@ -3,7 +3,7 @@
 四个动作，全部通过仓库根 `deploy.ps1` 或直接调用子脚本：
 
 ```powershell
-# 一键部署后端（构建 sys_core + Go 后端，生成 Windows 配置，启动 8991；nginx 已反代）
+# 一键部署后端（构建 sys_core + Go 后端，保留配置，重启 FileSyncBackend；nginx 已反代）
 powershell -NoProfile -File deploy.ps1 -Target backend -Force
 
 # 一键部署 web（默认发布 filesync-desktop\dist 到 E:\fileSynchronization\web）
@@ -19,7 +19,7 @@ powershell -NoProfile -File deploy.ps1 -Target harmony
 也可以直接调用：
 
 ```powershell
-powershell -NoProfile -File new_server\deploy-win.ps1 -SkipBuild -NoSupervisor -Force
+powershell -NoProfile -File new_server\deploy-win.ps1 -SkipBuild -ConfigPath D:\config.yaml
 powershell -NoProfile -File new_server\deploy-web.ps1 -DistDir filesync-desktop\dist
 powershell -NoProfile -File Android\build.ps1 -NativeOnly
 powershell -NoProfile -File harmony\build.ps1 -Hap
@@ -28,26 +28,24 @@ powershell -NoProfile -File harmony\build.ps1 -Hap
 ## 后端前置条件
 
 - Go、MinGW gcc、cargo 在 PATH（脚本会自己补 Machine/User PATH 和 `~/.cargo/bin`）。
-- 本机 MySQL / Redis / nginx 已由宝塔安装；redis 服务未启动时脚本会尝试拉起。
-- `ssh vm` 免密，且生产配置在 `/mnt/data/project/new_server/config/config.yaml`；
-  也可用 `-ConfigPath` 指定本地配置。
-- 管理员权限用于启动 redis 服务；普通会话下脚本会尝试直接启动 `redis-server.exe`。
-- 数据库已经迁移过（生产 `syncfile` 和 `syncfile-dev` 都在本机 MySQL），脚本不再处理数据库。
+- 使用可管理服务的 PowerShell。已注册的 NSSM 服务 FileSyncBackend 的 Application 和 AppDirectory 必须与安装目录一致。
+- MySQL、Redis 等依赖由本机独立管理。构建 Qt 控制台前请先退出托盘程序，或传 -SkipGui 只更新后端。
 
 ## 后端参数
 
 | 参数 | 说明 |
 | --- | --- |
-| `-InstallDir` | 安装目录，默认 `E:\fileSynchronization\syc-file-win` |
-| `-Port` | 后端端口，默认 8991 |
-| `-SkipBuild` | 跳过构建，直接用安装目录里的 `syc-file.exe` |
-| `-Force` | 端口被旧 `syc-file` 进程占用时自动停掉 |
-| `-NoSupervisor` | 生成配置时关闭 supervisor（本地首验不抢生产 frpc 隧道） |
-| `-ConfigPath` | 用本地配置做源（默认 ssh vm 取生产 config） |
-| `-SkipTools` | 跳过 frpc/ddns-go 存在性检查 |
+| -InstallDir | 默认 E:\fileSynchronization\syc-file-win |
+| -Port | 健康检查端口，默认 8991，不改写配置 |
+| -SkipBuild | 使用安装目录现有程序 |
+| -SkipGui | 跳过 Qt 控制台构建与安装 |
+| -ConfigPath | 指定完整 Windows YAML，使用 Go 校验后原样复制。省略时保留现有配置，缺失则中止 |
+| -Force / -SkipTools | 兼容旧命令，不强杀进程，不管理外部工具 |
 
-配置生成时会保留生产 `auth.secret` / 数据库密码（不打印），把 db/redis 指向 `127.0.0.1`、
-文件路径改成 Windows 盘符、supervisor 指向本机 frpc/ddns-go，并删除 vpn 段。
+程序在安装目录的独立临时子目录中构建。脚本不改写数据库、路径、supervisor 或隧道配置。
+原 -NoSupervisor 等配置生成参数已移除，需要变更时请提供完整配置。
+构建完成后停止服务、备份并替换文件、启动服务，核对端口归属及 /v1/ping。
+替换或健康检查失败时回滚文件，原先运行中的服务会重新启动。成功部署的旧文件保留在安装目录 backup-* 下。
 
 ## web 参数
 
@@ -68,4 +66,4 @@ powershell -NoProfile -File harmony\build.ps1 -Hap
 
 ## 数据目录
 
-生产数据已迁移到 `F:\file_sync`（uploads/versions/quickshare/share_temp/sync/web 等），数据库里的历史路径也已改写成 `F:/file_sync/...`；脚本生成配置时默认使用该目录，重新部署不会回退。
+生产数据已迁移到 `F:\file_sync`（uploads/versions/quickshare/share_temp/sync/web 等），数据库里的历史路径也已改写成 `F:/file_sync/...`；显式替换配置时请核对数据目录。

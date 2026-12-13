@@ -50,6 +50,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 强制保活：申请加入电池优化白名单（同步设置页跳系统弹窗） -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- 应用内更新：安装 APK 需要 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -94,8 +95,12 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User enabled floating file drop target for quick sharing" />
         </service>
 
+        <service android:name=".service.SyncRecoveryJob"
+                android:permission="android.permission.BIND_JOB_SERVICE"
+                android:exported="true" />
         <service
                 android:name=".service.SyncKeepAliveService"
+                android:stopWithTask="false"
                 android:exported="false"
                 android:foregroundServiceType="dataSync" />
 

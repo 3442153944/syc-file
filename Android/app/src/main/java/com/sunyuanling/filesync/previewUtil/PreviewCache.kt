@@ -51,7 +51,10 @@ object PreviewCache {
         }
         val tmp = File(target.absolutePath + ".part")
         try {
-            val url = FileApi.buildDownloadUrl(DownloadParams(path = path, name = name, deviceId = deviceId))
+            val url = FileApi.buildDownloadUrl(
+                DownloadParams(path = path, name = name, deviceId = deviceId),
+                preview = true
+            )
             val token = Request.getToken()
             val builder = OkRequest.Builder().url(url).get()
             token?.let { builder.header("Token", it) }

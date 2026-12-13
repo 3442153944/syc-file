@@ -96,11 +96,10 @@ data class UploadCompleteParams(
 // ==================== 下载历史 ====================
 
 @Serializable
+// 两个字段都必须编码。服务端缺少任意一个字段时会回传全部历史。
 data class DownloadHistoryParams(
-    /** 页码 */
-    val pageNum: Int = 1,
-    /** 每页数量 */
-    val pageSize: Int = 10
+    val pageNum: Int,
+    val pageSize: Int
 )
 
 @Serializable

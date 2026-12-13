@@ -48,7 +48,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -131,12 +136,16 @@ object SyncEngine {
     private val uploadSem = Semaphore(UPLOAD_CONCURRENCY)
     private val downloadSem = Semaphore(DOWNLOAD_CONCURRENCY)
     private val catchUpMutex = Mutex()
+    private val interval = MutableStateFlow(300_000L)
+
+    fun refreshInterval() { interval.value = AppConfig.autoSyncIntervalMs.coerceIn(60_000L, 3_600_000L) }
 
     // ------------------------------------------------------------------ 生命周期
 
     /** 幂等启动。autoSyncEnabled 的消费者；由 FileSyncApp / SyncKeepAliveService 调用。 */
     @Synchronized
     fun start(context: Context) {
+        refreshInterval()
         if (_running.value) return
         val ctx = context.applicationContext
         appContext = ctx
@@ -160,12 +169,22 @@ object SyncEngine {
                 }
             }
         }
+        s.launch {
+            while (isActive) {
+                val wait = interval.value
+                if (withTimeoutOrNull(wait) { interval.first { it != wait } } != null) continue
+                if (!catchUpMutex.isLocked && AppConfig.autoSyncEnabled) {
+                    runCatching { catchUp() }.onFailure { log("定时补同步失败") }
+                }
+            }
+        }
         _running.value = true
         log("同步引擎已启动 (device=$deviceId)")
     }
 
     @Synchronized
     fun stop() {
+        if (!_running.value) return
         watchers.values.forEach { it.stop() }
         watchers.clear()
         debounceJobs.clear()
@@ -219,9 +238,10 @@ object SyncEngine {
 
     // ------------------------------------------------------------------ 任务执行
 
-    private fun dispatchTask(t: TaskCreatedDto) {
-        if (t.taskId <= 0 || !inFlightTasks.add(t.taskId)) return // 去重（WS + pending 拉取可能重叠）
-        scope?.launch {
+    private fun dispatchTask(t: TaskCreatedDto, owner: CoroutineScope? = scope) {
+        if (owner == null || t.taskId <= 0 || !networkAllowed() || !AppConfig.autoSyncEnabled) return
+        owner.launch {
+            if (!inFlightTasks.add(t.taskId)) return@launch
             try {
                 execTask(t)
             } finally {
@@ -237,6 +257,7 @@ object SyncEngine {
             return
         }
         val localRoot = File(mapping.localPath)
+        if (!localRoot.isDirectory || !localRoot.canRead()) return
         val rel = sanitizeRel(t.relativePath)
         if (rel == null) {
             SyncApi.failTask(t.taskId, "非法相对路径")
@@ -361,24 +382,39 @@ object SyncEngine {
 
     // ------------------------------------------------------------------ 追赶（每次连上执行）
 
-    private suspend fun catchUp() = catchUpMutex.withLock {
-        if (!Request.hasToken()) return@withLock
+    // 系统唤醒时只跑一轮，任务在调用者的协程内收尾，不从后台强拉常驻服务。
+    suspend fun scheduledCatchUp(context: Context) {
+        appContext = context.applicationContext
+        deviceId = DeviceInfoUtil.getDeviceId(context.applicationContext)
+        if (!networkAllowed() || !AppConfig.autoSyncEnabled || !AppConfig.forceKeepAliveEnabled) return
+        try {
+            catchUp(periodicJob = true)
+        } finally {
+            if (!_running.value) SyncBaseStore.flush()
+        }
+    }
+
+    private suspend fun catchUp(periodicJob: Boolean = false) = catchUpMutex.withLock {
+        if (!AppConfig.autoSyncEnabled || !networkAllowed() || !Request.hasToken()) return@withLock
         SyncMappingStore.load()
-        SyncBaseStore.load()
-        refreshFolders()
-        rebuildWatchers()
+        if (!SyncBaseStore.load()) return@withLock
+        if (!refreshFolders()) return@withLock
+        currentCoroutineContext().ensureActive()
+        if (!periodicJob && _running.value) rebuildWatchers()
 
         // 1) 积压任务：离线期间服务端存起来的 pending（Reaper 也会重派，这里主动拉一把）
-        SyncApi.pendingTasks(deviceId).getOrNull()?.data.orEmpty().forEach { task ->
-            dispatchTask(
-                TaskCreatedDto(
-                    event = "task_created", taskId = task.id, taskType = task.taskType,
-                    folderId = task.folderId, relativePath = task.relativePath,
-                    fileName = task.fileName, fileSize = task.fileSize,
-                    fileHash = task.fileHash ?: "",
-                    remoteDir = remoteDirFor(task.folderId, task.relativePath) ?: "",
+        coroutineScope {
+            SyncApi.pendingTasks(deviceId).getOrNull()?.data.orEmpty().forEach { task ->
+                dispatchTask(
+                    TaskCreatedDto(
+                        event = "task_created", taskId = task.id, taskType = task.taskType,
+                        folderId = task.folderId, relativePath = task.relativePath,
+                        fileName = task.fileName, fileSize = task.fileSize,
+                        fileHash = task.fileHash ?: "",
+                        remoteDir = remoteDirFor(task.folderId, task.relativePath) ?: "",
+                    ), this
                 )
-            )
+            }
         }
 
         // 2) 逐 folder：先推本地离线变更（CAS 冲突安全），再 scan 交服务端比对补齐
@@ -396,7 +432,8 @@ object SyncEngine {
     }
 
     private suspend fun catchUpFolder(folder: SyncFolderInfo, localRoot: File) {
-        if (!localRoot.exists()) localRoot.mkdirs()
+        // 存储卸载、权限收回或扫描失败不能被解释为用户删除了全部文件。
+        if (!localRoot.isDirectory || !localRoot.canRead()) return
         val files = ArrayList<Pair<String, File>>() // rel → file
         val dirs = ArrayList<String>()
         walk(localRoot, "", files, dirs)
@@ -460,7 +497,8 @@ object SyncEngine {
     }
 
     private fun walk(dir: File, relPrefix: String, files: MutableList<Pair<String, File>>, dirs: MutableList<String>) {
-        dir.listFiles()?.forEach { f ->
+        val entries = dir.listFiles() ?: error("目录暂不可读")
+        entries.forEach { f ->
             if (shouldIgnore(f.name)) return@forEach
             val rel = if (relPrefix.isEmpty()) f.name else "$relPrefix/${f.name}"
             if (f.isDirectory) {
@@ -474,13 +512,14 @@ object SyncEngine {
 
     // ------------------------------------------------------------------ 探测（watcher）
 
-    private suspend fun refreshFolders() {
+    private suspend fun refreshFolders(): Boolean {
         // 系统始终只保留一个同步文件夹；内部仍以 Map 存取（0/1 个元素），
         // 保留既有的按 folderId 查找逻辑不动。
-        SyncApi.getFolder().getOrNull()?.let { resp ->
-            folders.value = resp.data?.let { mapOf(it.id to it) } ?: emptyMap()
-            _folder.value = resp.data
-        }
+        val resp = SyncApi.getFolder().getOrNull() ?: return false
+        if (resp.code != 200) return false
+        folders.value = resp.data?.let { mapOf(it.id to it) } ?: emptyMap()
+        _folder.value = resp.data
+        return true
     }
 
     private fun rebuildWatchers() {
@@ -491,7 +530,7 @@ object SyncEngine {
             val mapping = SyncMappingStore.enabledMappingFor(folderId) ?: continue
             if (folder.direction == "download_only") continue // 只下不传，无需探测
             val root = File(mapping.localPath)
-            if (!root.exists()) root.mkdirs()
+            if (!root.isDirectory || !root.canRead()) continue
             val watcher = RecursiveWatcher(root, ::shouldIgnore) { file, event ->
                 onWatchEvent(folderId, root, file, event)
             }
@@ -535,6 +574,7 @@ object SyncEngine {
     }
 
     private suspend fun handleStableChange(folderId: Long, root: File, rel: String, file: File) {
+        if (!networkAllowed() || !root.canRead() || !AppConfig.autoSyncEnabled) return
         val folder = folders.value[folderId] ?: return
         if (!file.exists()) {
             // 删除：只对有基线的（同步过的）上报
@@ -640,6 +680,7 @@ object SyncEngine {
         val mapping = SyncMappingStore.enabledMappingFor(cf.folderId) ?: return
         val folder = folders.value[cf.folderId] ?: return
         val localRoot = File(mapping.localPath)
+        if (!localRoot.isDirectory || !localRoot.canRead()) return
         val rel = sanitizeRel(cf.relativePath) ?: return
         val main = File(localRoot, rel)
 
@@ -727,7 +768,7 @@ object SyncEngine {
                 name.endsWith(".crdownload") || name == ".DS_Store" || name == "Thumbs.db"
 
     /** Wi-Fi 门控：syncOnWifiOnly 时仅 Wi-Fi/以太网可上传与追赶。 */
-    private fun networkAllowed(): Boolean {
+    internal fun networkAllowed(): Boolean {
         if (!AppConfig.syncOnWifiOnly) return true
         val cm = appContext?.getSystemService(ConnectivityManager::class.java) ?: return false
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false

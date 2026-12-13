@@ -13,7 +13,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -23,6 +22,7 @@ import com.example.filesync.data.sync.WebSocketManager
 import androidx.navigation.NavController
 import com.sunyuanling.filesync.AppConfig
 import com.sunyuanling.filesync.network.ServerAddress
+import com.sunyuanling.filesync.ui.theme.AppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -226,9 +226,9 @@ fun ServerSettingsScreen(navController: NavController) {
                     Text("连接测试", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     when {
                         isPinging -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        pingResult == true -> Badge(containerColor = Color(0xFF166534)) { Text("连接正常", color = Color(0xFFDCFCE7)) }
-                        pingResult == false -> Badge(containerColor = Color(0xFF7F1D1D)) { Text("连接失败", color = Color(0xFFFEE2E2)) }
-                        else -> Badge(containerColor = Color(0xFF78350F)) { Text("响应异常", color = Color(0xFFFEF3C7)) }
+                        pingResult == true -> Badge(containerColor = AppTheme.colors.success.container) { Text("连接正常", color = AppTheme.colors.success.onContainer) }
+                        pingResult == false -> Badge(containerColor = AppTheme.colors.error.container) { Text("连接失败", color = AppTheme.colors.error.onContainer) }
+                        else -> Badge(containerColor = AppTheme.colors.warning.container) { Text("响应异常", color = AppTheme.colors.warning.onContainer) }
                     }
                 }
                 Spacer(Modifier.height(4.dp))
@@ -236,7 +236,7 @@ fun ServerSettingsScreen(navController: NavController) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 100.dp, max = 300.dp)
-                        .background(Color(0xFF1A1A1A), shape = MaterialTheme.shapes.medium)
+                        .background(AppTheme.colors.terminalSurface, shape = MaterialTheme.shapes.medium)
                         .padding(12.dp)
                 ) {
                     SelectionContainer {
@@ -250,10 +250,10 @@ fun ServerSettingsScreen(navController: NavController) {
                                     fontSize = 12.sp,
                                     lineHeight = 20.sp,
                                     color = when (line.type) {
-                                        PingLineType.NORMAL  -> Color(0xFF888888)
-                                        PingLineType.SUCCESS -> Color(0xFF4ADE80)
-                                        PingLineType.WARNING -> Color(0xFFFBBF24)
-                                        PingLineType.ERROR   -> Color(0xFFF87171)
+                                        PingLineType.NORMAL  -> AppTheme.colors.terminalText
+                                        PingLineType.SUCCESS -> AppTheme.colors.terminalSuccess
+                                        PingLineType.WARNING -> AppTheme.colors.terminalWarning
+                                        PingLineType.ERROR   -> AppTheme.colors.terminalError
                                     }
                                 )
                             }

@@ -25,7 +25,10 @@ import com.sunyuanling.filesync.ui.screen.preview.PreviewScreen
 @RequiresApi(Build.VERSION_CODES.O)
 fun NavGraphBuilder.fileGraph(navController: NavHostController) {
     composable<com.sunyuanling.filesync.router.QuickShareDestination> {
-        com.sunyuanling.filesync.ui.screen.files.QuickShareScreen { navController.navigateUp() }
+        com.sunyuanling.filesync.ui.screen.files.QuickShareScreen(
+            onTransfers = { navController.navigate(TransferDestination) { launchSingleTop = true } },
+            onBack = { navController.navigateUp() }
+        )
     }
     composable<TransferDestination> {
         FileTransferListScreen(
@@ -72,6 +75,7 @@ fun NavGraphBuilder.fileGraph(navController: NavHostController) {
         val dest: PreviewDestination = it.toRoute()
         PreviewScreen(
             args = dest,
+            onTransfers = { navController.navigate(TransferDestination) },
             onBackClick = { navController.navigateUp() }
         )
     }

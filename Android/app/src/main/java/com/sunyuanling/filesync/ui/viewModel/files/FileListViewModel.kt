@@ -10,6 +10,8 @@ import com.sunyuanling.filesync.api.file.TraverseDirectoryParams
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 
 class FileListViewModel : ViewModel() {
 
@@ -25,14 +27,18 @@ class FileListViewModel : ViewModel() {
     private val _pathStack = MutableStateFlow<List<String>>(emptyList())
     val pathStack: StateFlow<List<String>> = _pathStack
 
+    private var request: Job? = null
+
     fun loadDirectory(path: String) {
-        viewModelScope.launch {
+        request?.cancel()
+        request = viewModelScope.launch {
             _loading.value = true
             _error.value = null
 
             try {
                 FileApi.traverseDirectory(TraverseDirectoryParams(path))
                     .onSuccess { response ->
+                        if (!isActive) return@onSuccess
                         if (response.code == 200 && response.data != null) {
                             _fileData.value = response.data
                             Log.d("FileListVM", "加载成功: ${response.data.totalCount} 项")
@@ -40,11 +46,13 @@ class FileListViewModel : ViewModel() {
                             _error.value = response.message
                         }
                     }.onFailure { e ->
+                        if (!isActive) return@onFailure
                         Log.e("FileListVM", "加载目录失败", e)
                         _error.value = e.message ?: "未知错误"
                     }
                 _loading.value = false
             } catch (e: Exception) {
+                if (!isActive) return@launch
                 Log.e("FileListVM", "异常", e)
                 _error.value = e.message ?: "未知错误"
                 _loading.value = false
@@ -73,7 +81,7 @@ class FileListViewModel : ViewModel() {
     fun navigateToParent() {
         _fileData.value?.parentPath?.let { parent ->
             if (parent.isNotEmpty()) {
-                _pathStack.value += (_fileData.value?.currentPath ?: "")
+                if (_pathStack.value.isNotEmpty()) _pathStack.value = _pathStack.value.dropLast(1)
                 loadDirectory(parent)
             }
         }
@@ -83,6 +91,7 @@ class FileListViewModel : ViewModel() {
         _fileData.value?.currentPath?.let { loadDirectory(it) }
     }
     fun clearState() {
+        request?.cancel()
         _fileData.value = null
         _pathStack.value = emptyList()
         _error.value = null

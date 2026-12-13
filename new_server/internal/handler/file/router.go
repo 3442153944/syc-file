@@ -14,6 +14,7 @@ func RegisterFileRouter(rg *gin.RouterGroup, db *gorm.DB, redisClient *redis.Cli
 	f.POST("/traverse-directory", HandlerFuncTraverseDirectory(db, redisClient))
 	f.POST("/create-directory", HandlerFuncCreateDirectory(db))
 	f.GET("/download", HandlerFuncDownload(db, redisClient))
+	f.POST("/download/receipt", downloadReceipt(db, redisClient))
 	// 图片缩略图：外网/流量下列表只拉几 KB，点进详情再拉原图（见 internal/thumb）
 	f.GET("/thumbnail", HandlerFuncThumbnail(db, redisClient))
 	// 文本文件在线查看/编辑：保存带版本号做乐观并发控制，多人同时编辑不会静默互相覆盖（见 text.go）

@@ -52,6 +52,7 @@ fun SettingsScreen(navController: NavController) {
             //允许滚动
             .verticalScroll(rememberScrollState())
         ) {
+            com.sunyuanling.filesync.ui.theme.ThemeChoice()
             SettingsGroup(label = "连接") {
                 SettingsNavItem(icon = Icons.Default.Dns, label = "P2P 组网", subtitle = "设备接入、握手与传输状态",
                     onClick = { navController.navigate(com.sunyuanling.filesync.router.MeshDestination) })
