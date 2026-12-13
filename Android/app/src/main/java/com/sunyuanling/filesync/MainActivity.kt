@@ -15,7 +15,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import com.sunyuanling.filesync.ui.theme.MobileLayout
+import com.sunyuanling.filesync.dataClass.DownloadStatus
+import com.sunyuanling.filesync.router.TransferDestination
+import com.sunyuanling.filesync.router.PreviewDestination
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,7 +42,7 @@ import com.sunyuanling.filesync.network.AuthManager
 import com.sunyuanling.filesync.network.Request
 import com.sunyuanling.filesync.core.SyncPlanner
 import com.sunyuanling.filesync.ui.components.serverSetting.ConfigManager
-import com.sunyuanling.filesync.ui.theme.FileSyncTheme
+import com.sunyuanling.filesync.ui.theme.AppAppearance
 import com.sunyuanling.filesync.ui.viewModel.data.DownloadController
 import com.sunyuanling.filesync.util.FileLogger
 import com.sunyuanling.filesync.util.FileLoggerConfig
@@ -57,9 +62,23 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val OPEN_TRANSFERS = "com.sunyuanling.filesync.OPEN_TRANSFERS"
+        const val OPEN_SYNC_SETTINGS = "com.sunyuanling.filesync.OPEN_SYNC_SETTINGS"
+    }
+    internal var requestedPage by mutableStateOf<String?>(null)
+    private fun notificationPage(intent: Intent) =
+        intent.action?.takeIf { it == OPEN_TRANSFERS || it == OPEN_SYNC_SETTINGS }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        requestedPage = notificationPage(intent)
+    }
+
     @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) requestedPage = notificationPage(intent)
         DownloadNotificationHelper.createChannels(this)
         try {
             ConfigManager.init()
@@ -98,7 +117,7 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         setContent {
-            FileSyncTheme {
+            AppAppearance {
                 AppInitializer()
             }
         }
@@ -192,10 +211,17 @@ fun FileSyncApp(startDestination: Any) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> scope.launch {
-                    if (Request.hasToken()) WebSocketManager.connect(context)
+                    if (Request.hasToken()) {
+                        SyncKeepAliveService.start(context)
+                        if (AppConfig.autoSyncEnabled) SyncEngine.start(context)
+                        if (!WebSocketManager.isConnected()) WebSocketManager.connect(context)
+                    }
                 }
                 Lifecycle.Event.ON_STOP -> {
-                    if (!AppConfig.forceKeepAliveEnabled) WebSocketManager.disconnect()
+                    if (!SyncKeepAliveService.running.value) {
+                        WebSocketManager.disconnect()
+                        SyncEngine.stop()
+                    }
                 }
                 else -> {}
             }
@@ -223,6 +249,7 @@ fun FileSyncApp(startDestination: Any) {
     // 保证"登录完成后才第一次拿到 token"这条路径也能正确触发。
     var syncStarted by remember { mutableStateOf(false) }
     LaunchedEffect(currentDestination) {
+        if (currentDestination?.hasRoute(LoginDestination::class) == true) syncStarted = false
         if (!syncStarted && Request.hasToken()) {
             syncStarted = true
             if (AppConfig.forceKeepAliveEnabled) {
@@ -238,52 +265,83 @@ fun FileSyncApp(startDestination: Any) {
         }
     }
 
-    // ========== 是否显示底部导航 ==========
-    val hideRoutes = setOf(
-        LoginDestination::class,
-        PermissionDestination::class
-    )
-    val shouldShowBottomNav = hideRoutes.none {
-        currentDestination?.hasRoute(it) == true
+    val topLevel = TopLevelDestination.entries.firstOrNull { currentDestination?.hasRoute(it.route) == true }
+    val preview = currentDestination?.hasRoute(PreviewDestination::class) == true
+    val downloads by DownloadController.downloads.collectAsState()
+    val active = downloads.filter { it.status == DownloadStatus.Downloading || it.status == DownloadStatus.Waiting }
+    val signedInPage = currentDestination != null && !currentDestination.hasRoute(LoginDestination::class) &&
+        !currentDestination.hasRoute(PermissionDestination::class)
+    val upload = if (signedInPage) {
+        val owner = remember(navBackStackEntry) { runCatching { navController.getBackStackEntry(HomeDestination) }.getOrNull() }
+        owner?.let { androidx.lifecycle.viewmodel.compose.viewModel<com.sunyuanling.filesync.ui.viewModel.files.FileUploadViewModel>(it) }
+    } else null
+    val uploading = upload?.currentUploadProgress?.collectAsState()?.value
+    val activity = context as? MainActivity
+    LaunchedEffect(activity?.requestedPage, signedInPage) {
+        if (activity != null && signedInPage && upload != null) {
+            val action = activity.requestedPage ?: return@LaunchedEffect
+            activity.requestedPage = null
+            if (action == MainActivity.OPEN_SYNC_SETTINGS) {
+                navController.navigate(com.sunyuanling.filesync.router.SyncSettingsDestination) { launchSingleTop = true }
+            } else navController.navigate(TransferDestination) { launchSingleTop = true }
+        }
     }
-
-    // ========== UI ==========
-    NavigationSuiteScaffold(
-        navigationSuiteItems = {
-            if (shouldShowBottomNav) {
-                TopLevelDestination.entries.forEach { dest ->
-                    item(
-                        icon = {
-                            Icon(
-                                imageVector = dest.icon,
-                                contentDescription = dest.label
-                            )
-                        },
-                        label = { Text(dest.label) },
-                        selected = currentDestination?.hierarchy?.any {
-                            it.hasRoute(dest.route)
-                        } == true,
-                        onClick = {
-                            navController.navigate(dest.route.objectInstance!!) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+    val sharing = if (signedInPage) com.sunyuanling.filesync.ui.screen.files.visibleQuickTasks().filter { it.running } else emptyList()
+    val taskCount = active.size + sharing.size + if (uploading == null) 0 else 1
+    Scaffold(
+        contentWindowInsets = if (preview) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
+        bottomBar = {
+            if (signedInPage && !preview) {
+                Surface(color = MaterialTheme.colorScheme.surface) {
+                    Column(Modifier.navigationBarsPadding()) {
+                        if (taskCount > 0 && topLevel != TopLevelDestination.TRANSFERS) {
+                            TextButton(
+                                onClick = { navController.navigate(TransferDestination) { launchSingleTop = true } },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                sharing.firstOrNull()?.let { task ->
+                                    Text("快传 " + sharing.size + " 项 · " + (task.percent?.let { "$it%" } ?: task.state), Modifier.weight(1f))
                                 }
-                                launchSingleTop = true
-                                restoreState = true
+                                if (uploading != null) Text("上传 ${uploading.currentIndex}/${uploading.totalCount} · ${(uploading.progress*100).toInt()}%", Modifier.weight(1f))
+                                if (active.isNotEmpty()) Text("下载 ${active.size} 项 · %.1f MB/s".format(active.sumOf { it.speed } / 1048576.0), Modifier.weight(1f))
+                                Text("传输  ›")
                             }
                         }
-                    )
+                        if (topLevel != null) {
+                            HorizontalDivider()
+                            Row(Modifier.fillMaxWidth().heightIn(min = MobileLayout.navHeight)) {
+                                TopLevelDestination.entries.forEach { dest ->
+                                    val selected = topLevel == dest
+                                    val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    Column(
+                                        Modifier.weight(1f).selectable(selected, role = Role.Tab) {
+                                            if (!selected) navController.navigate(dest.route.objectInstance!!) {
+                                                popUpTo(HomeDestination) { saveState = true }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
+                                        }.heightIn(min = MobileLayout.navHeight),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        BadgedBox(badge = {
+                                            if (dest == TopLevelDestination.TRANSFERS && taskCount > 0) {
+                                                Badge { Text(taskCount.toString()) }
+                                            }
+                                        }) {
+                                            Icon(dest.icon, null, Modifier.size(23.dp), tint = tint)
+                                        }
+                                        Text(dest.label, color = tint, style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
-    ) {
-        Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-            AppNavHost(
-                navController = navController,
-                modifier = Modifier.padding(innerPadding),
-            )
-            // 全局更新提示（有可用更新时弹出，强制更新不可关闭）
-            UpdateDialog()
-        }
+    ) { padding ->
+        AppNavHost(navController, Modifier.padding(padding).consumeWindowInsets(padding))
+        UpdateDialog()
     }
 }

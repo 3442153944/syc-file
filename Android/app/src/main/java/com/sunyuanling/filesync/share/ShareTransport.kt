@@ -80,7 +80,7 @@ class ShareTransport(val base: String, private val token: String, private val de
         throw error
     }
 
-    suspend fun upload(task: ShareTask, session: suspend (String) -> Unit, progress: (Long) -> Unit): ShareLink {
+    suspend fun upload(task: ShareTask, session: suspend (String) -> Unit, progress: (Long) -> Unit, onRouteCount: (Int) -> Unit = {}): ShareLink {
         val file = File(task.path)
         require(file.isFile && file.length() == task.size && task.size > 0) { "暂存文件不存在、为空或大小已改变" }
         var resume: JsonElement? = null
@@ -104,7 +104,7 @@ class ShareTransport(val base: String, private val token: String, private val de
         }
         // 普通上传与快传走同一 JNI 规划器，保留多节点、多线路和父链瓶颈调度。
         val result = ChunkedUploader.upload(file, "", ChunkedUploader.UploadOptions(
-            deviceId = device, quickShare = true, baseUrl = base, resume = resume, onSession = session
+            deviceId = device, quickShare = true, baseUrl = base, resume = resume, onSession = session, onRouteCount = onRouteCount
         )) { sent, _ -> progress(sent) }.getOrThrow()
         return verified(ShareLink(share_code = result.shareCode, file_name = result.fileName,
             file_size = result.fileSize, expire_time = result.expireTime, is_quick_share = true,

@@ -37,11 +37,11 @@ fun UserInfoScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
+            .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Spacer(modifier = Modifier.height(24.dp))
+        com.sunyuanling.filesync.ui.theme.ThemeChoice()
 
         // 头像
         Box(contentAlignment = Alignment.BottomEnd) {
@@ -50,7 +50,7 @@ fun UserInfoScreen(
                     model = "${Request.baseStaticUrl}/${user.avatar!!}",
                     contentDescription = "头像",
                     modifier = Modifier
-                        .size(100.dp)
+                        .size(68.dp)
                         .clip(CircleShape),
                     contentScale = ContentScale.Crop
                 )
@@ -59,7 +59,7 @@ fun UserInfoScreen(
                     imageVector = Icons.Default.AccountCircle,
                     contentDescription = null,
                     modifier = Modifier
-                        .size(100.dp)
+                        .size(68.dp)
                         .clip(CircleShape),
                     tint = MaterialTheme.colorScheme.primary
                 )
@@ -82,7 +82,7 @@ fun UserInfoScreen(
 
         Text(
             text = user.username,
-            fontSize = 28.sp,
+            fontSize = 20.sp,
             fontWeight = FontWeight.Bold
         )
 
@@ -112,12 +112,12 @@ fun UserInfoScreen(
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     text = "基本信息",
-                    fontSize = 16.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -138,12 +138,12 @@ fun UserInfoScreen(
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     text = "账户信息",
-                    fontSize = 16.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -182,7 +182,7 @@ fun UserInfoScreen(
         ) {
             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("编辑资料", fontSize = 16.sp)
+            Text("编辑资料", fontSize = 14.sp)
         }
 
         OutlinedButton(
@@ -196,7 +196,7 @@ fun UserInfoScreen(
         ) {
             Icon(Icons.Default.ExitToApp, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("退出登录", fontSize = 16.sp)
+            Text("退出登录", fontSize = 14.sp)
         }
 
         Spacer(modifier = Modifier.height(16.dp))

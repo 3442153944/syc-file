@@ -6,7 +6,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -16,7 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
-import com.sunyuanling.filesync.router.TransferListDestination
+import com.sunyuanling.filesync.router.FileUploadDestination
+import com.sunyuanling.filesync.router.FileSearchDestination
 
 /**
  * 磁盘列表头部
@@ -35,14 +37,17 @@ fun DiskListHeader(
     ) {
         Text(
             text = title,
-            fontSize = 20.sp,
+            fontSize = 18.sp,
             fontWeight = FontWeight.Bold
         )
         Row {
             IconButton(onClick = {
-                navController.navigate(TransferListDestination)
+                navController.navigate(FileSearchDestination)
             }) {
-                Icon(Icons.Default.SwapVert, contentDescription = "文件传输列表")
+                Icon(Icons.Default.Search, contentDescription = "搜索文件")
+            }
+            IconButton(onClick = { navController.navigate(FileUploadDestination) }) {
+                Icon(Icons.Default.UploadFile, contentDescription = "上传文件")
             }
             IconButton(
                 onClick = onRefresh,

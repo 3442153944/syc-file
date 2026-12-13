@@ -30,7 +30,7 @@ var guestAlways = []string{
 // guestAPIs perm → 接口路径前缀。
 var guestAPIs = map[string][]string{
 	"dashboard":        {"/v1/file/available-disks", "/v1/file/download-history", "/v1/file/thumbnail", "/v1/monitor/system", "/v1/ws/connect", "/v1/ws/my-devices"},
-	"file.browse":      {"/v1/file/available-disks", "/v1/file/traverse-directory", "/v1/file/download", "/v1/file/thumbnail", "/v1/file/text/read"},
+	"file.browse":      {"/v1/file/available-disks", "/v1/file/traverse-directory", "/v1/file/download", "/v1/file/download/receipt", "/v1/file/thumbnail", "/v1/file/text/read"},
 	"file.upload":      {"/v1/file/upload", "/v1/file/text/save", "/v1/file/create-directory"},
 	"share":            {"/v1/file/share-link/"},
 	"share.quick":      {"/v1/file/quick-share/", "/v1/user/quick-share-settings"},

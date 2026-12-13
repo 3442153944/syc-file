@@ -40,7 +40,7 @@ func HandlerFuncDownloadHistory(db *gorm.DB, redisClient *redis.Client) gin.Hand
 			return
 		}
 
-		query := db.Where("user_id = ?", userID).Order("created_at desc")
+		query := db.Where("user_id = ?", userID).Order("created_at desc, id desc")
 		if req.PageNum > 0 && req.PageSize > 0 {
 			query = query.Limit(req.PageSize).Offset((req.PageNum - 1) * req.PageSize)
 		}
@@ -52,6 +52,14 @@ func HandlerFuncDownloadHistory(db *gorm.DB, redisClient *redis.Client) gin.Hand
 			return
 		}
 
+		// 历史表没有活跃心跳。旧分片或中断的回执会话不能作为实时任务展示。
+		// 只转换响应，不猜测成功/失败，不回写旧数据。
+		for i := range list {
+			switch list[i].DownloadStatus {
+			case "pending", "downloading":
+				list[i].DownloadStatus = "unconfirmed"
+			}
+		}
 		response.WriteHTTP(c, http.StatusOK, 200, "ok", gin.H{
 			"list":     list,
 			"total":    total,

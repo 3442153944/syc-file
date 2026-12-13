@@ -39,10 +39,15 @@ import kotlinx.coroutines.launch
 fun MonitorScreen(
     navController: NavController,
     modifier: Modifier = Modifier,
-    storageVM: StorageViewModel = viewModel(),
+    statusVM: com.sunyuanling.filesync.ui.viewModel.home.SyncStatusViewModel = viewModel(),
     devicesVM: DevicesViewModel = viewModel()
 ) {
-    val storageInfo by storageVM.info.collectAsState()
+    val status by statusVM.serverStatus.collectAsState()
+    val statusLabel = when (status) {
+        com.sunyuanling.filesync.ui.viewModel.home.ServerStatus.Online -> "在线"
+        com.sunyuanling.filesync.ui.viewModel.home.ServerStatus.Offline -> "离线"
+        else -> "连接中"
+    }
     val onlineCount by devicesVM.onlineCount.collectAsState()
 
     Scaffold(
@@ -67,7 +72,7 @@ fun MonitorScreen(
                         Icon(Icons.Default.CloudDone, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Column {
                             Text("服务器状态", fontWeight = FontWeight.Bold)
-                            Text("在线 · 端口 8991", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$statusLabel · ${AppConfig.server}", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -97,28 +102,7 @@ fun MonitorScreen(
                     }
                 }
             }
-            item {
-                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("磁盘空间", fontWeight = FontWeight.Bold)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        if (storageInfo.totalBytes > 0) {
-                            LinearProgressIndicator(
-                                progress = { storageInfo.usedPercentage },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                "${storageInfo.formatSize(storageInfo.usedBytes)} / ${storageInfo.formatSize(storageInfo.totalBytes)}",
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else {
-                            Text("暂无数据", fontSize = 14.sp)
-                        }
-                    }
-                }
-            }
+            item { Resources() }
         }
     }
 }

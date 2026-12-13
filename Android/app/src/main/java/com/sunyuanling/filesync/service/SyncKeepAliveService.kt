@@ -9,6 +9,11 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.net.TrafficStats
+import android.os.SystemClock
+import android.os.PowerManager
+import com.sunyuanling.filesync.network.NodeFailover
+import com.sunyuanling.filesync.sync.SyncMappingStore
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -16,6 +21,9 @@ import com.example.filesync.data.sync.WebSocketManager
 import com.example.filesync.data.sync.WsState
 import com.sunyuanling.filesync.AppConfig
 import com.sunyuanling.filesync.MainActivity
+import com.sunyuanling.filesync.FileSyncApplication
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import com.sunyuanling.filesync.network.Request
 import com.sunyuanling.filesync.sync.SyncEngine
 import kotlinx.coroutines.CoroutineScope
@@ -26,63 +34,100 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/**
- * 同步保活前台服务（强制保活开关的消费者）。
- *
- * 职责：常驻低优先级通知 + 持有 WebSocket 连接——app 退到后台后仍在线，
- * 可实时接收同步任务派发（task_created 等）。守护策略：
- * - 监视循环每 [CHECK_INTERVAL_MS] 检查连接，掉线且有 token 就重连
- *   （兜住 WebSocketManager 达到重连上限后放弃的情形）；
- * - START_STICKY：被系统杀死后尽力重启（厂商 ROM 不保证，root 设备可由
- *   LSPosed 看门狗模块外部拉起）。
- *
- * 与 Activity 生命周期的关系：开关开启时 MainActivity 的 ON_STOP 不再断开 WS，
- * 连接归本服务管；开关关闭则一切回到"前台才在线"的旧行为。
- */
+/** 用户开启的实时连接。系统限制前台服务时由 SyncRecoveryJob 补同步。 */
 class SyncKeepAliveService : Service() {
 
     companion object {
         const val FG_NOTIF_ID = 9002
-        private const val CHANNEL_ID = "sync_keepalive"
+        private const val STOP_SESSION = "com.sunyuanling.filesync.STOP_SYNC_SESSION"
+        const val CHANNEL_ID = "sync_keepalive"
         private const val CHECK_INTERVAL_MS = 30_000L
 
+        private val active = MutableStateFlow(false)
+        val running = active.asStateFlow()
+        private val scheduled = MutableStateFlow(false)
+        val recovery = scheduled.asStateFlow()
+
         fun start(context: Context) {
-            ContextCompat.startForegroundService(
-                context, Intent(context, SyncKeepAliveService::class.java)
-            )
+            if (!AppConfig.forceKeepAliveEnabled) return
+            scheduled.value = runCatching { SyncRecoveryJob.schedule(context) }.getOrDefault(false)
+            if (active.value) return
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, SyncKeepAliveService::class.java))
+            } catch (_: IllegalStateException) {
+                // 系统拒绝从后台启动时保留系统任务，等下次页面可见再尝试。
+            } catch (_: SecurityException) {
+                // 权限变化时同样降级。
+            }
         }
 
         fun stop(context: Context) {
+            SyncRecoveryJob.cancel(context)
+            scheduled.value = false
             context.stopService(Intent(context, SyncKeepAliveService::class.java))
         }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private val startedAt = System.currentTimeMillis()
+    private val first = sample()
+    private var previous = first
+    private var last: SyncStatusSnapshot? = null
+
+    private fun sample(): TrafficSample {
+        val uid = android.os.Process.myUid()
+        return TrafficSample(SystemClock.elapsedRealtime(), TrafficStats.getUidTxBytes(uid), TrafficStats.getUidRxBytes(uid))
+    }
+
+    private fun snapshot(): SyncStatusSnapshot {
+        val now = sample()
+        val node = NodeFailover.status.value.nodes.firstOrNull { it.id == AppConfig.getBaseUrl() && it.reachable }
+        val mapping = SyncMappingStore.mappings.value.values.any { it.enabled && it.localPath.isNotBlank() }
+        val status = syncStatus(WebSocketManager.connectionState.value, node?.latency_ms,
+            AppConfig.autoSyncEnabled, SyncEngine.running.value, AppConfig.syncOnWifiOnly, SyncEngine.networkAllowed(),
+            mapping, scheduled.value, now.rates(previous), now.totals(first))
+        previous = now
+        return status
+    }
+
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        ServiceCompat.startForeground(this, FG_NOTIF_ID, buildNotification("同步保活运行中"), type)
+        try {
+            ServiceCompat.startForeground(this, FG_NOTIF_ID, buildNotification(snapshot()), type)
+        } catch (_: IllegalStateException) {
+            stopSelf()
+            return
+        } catch (_: SecurityException) {
+            stopSelf()
+            return
+        }
+        active.value = true
 
-        // 连接状态 → 通知文案
-        scope.launch {
-            WebSocketManager.connectionState.collect { state ->
-                val text = when (state) {
-                    is WsState.Connected -> "已连接，实时同步在线"
-                    is WsState.Connecting -> "连接中…"
-                    is WsState.Disconnected -> "已断开，等待重连"
-                    is WsState.Error -> "连接异常：${state.message}"
+        // 只读系统 UID 计数，不发测速请求。锁屏时降低刷新频率，相同内容不重复发送。
+        val power = getSystemService(PowerManager::class.java)
+        scope.launch(Dispatchers.Main.immediate) {
+            while (isActive) {
+                delay(if (power.isInteractive) 2000L else 15000L)
+                val current = snapshot()
+                if (current != last && active.value) {
+                    getSystemService(NotificationManager::class.java).notify(FG_NOTIF_ID, buildNotification(current))
+                    last = current
                 }
-                notifyUpdate(text)
             }
         }
 
         // 守护循环：掉线且有 token 就重连
         scope.launch {
             while (isActive) {
-                if (Request.hasToken() && !WebSocketManager.isConnected() &&
+                if (!AppConfig.forceKeepAliveEnabled || !Request.hasToken()) {
+                    stopSelf()
+                    return@launch
+                }
+                if (!WebSocketManager.isConnected() &&
                     WebSocketManager.getConnectionState() !is WsState.Connecting
                 ) {
                     WebSocketManager.connect(applicationContext)
@@ -99,10 +144,32 @@ class SyncKeepAliveService : Service() {
         }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == STOP_SESSION) {
+            // 只停止本次后台连接，保留用户偏好；下次打开应用时重新启用。
+            active.value = false
+            scheduled.value = false
+            SyncRecoveryJob.cancel(this)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (active.value && AppConfig.forceKeepAliveEnabled) return START_STICKY
+        stopSelf()
+        return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
 
     override fun onDestroy() {
-        // 不主动断 WS：连接去留交回 Activity 生命周期（开关已关时 ON_STOP 会断开）
+        active.value = false
+        if (!(application as FileSyncApplication).hasVisibleActivity.value) {
+            WebSocketManager.disconnect()
+            SyncEngine.stop()
+        }
         scope.cancel()
         super.onDestroy()
     }
@@ -121,24 +188,32 @@ class SyncKeepAliveService : Service() {
         }
     }
 
-    private fun buildNotification(text: String): android.app.Notification {
-        val contentIntent = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    private fun buildNotification(status: SyncStatusSnapshot): android.app.Notification {
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        fun open(action: String?, code: Int) = PendingIntent.getActivity(
+            this, code, Intent(this, MainActivity::class.java).setAction(action)
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP), flags
         )
+        val stop = PendingIntent.getService(this, 903, Intent(this, SyncKeepAliveService::class.java)
+            .setAction(STOP_SESSION), flags)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
-            .setContentTitle("私有云同步保活")
-            .setContentText(text)
+            .setContentTitle(status.title)
+            .setContentText(status.rates)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(status.details))
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setWhen(startedAt)
+            .setUsesChronometer(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setSilent(true)
-            .setContentIntent(contentIntent)
+            .setContentIntent(open(null, 900))
+            .addAction(0, "传输列表", open(MainActivity.OPEN_TRANSFERS, 901))
+            .addAction(0, "同步设置", open(MainActivity.OPEN_SYNC_SETTINGS, 902))
+            .addAction(0, "停止本次保活", stop)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
-    }
-
-    private fun notifyUpdate(text: String) {
-        getSystemService(NotificationManager::class.java)
-            .notify(FG_NOTIF_ID, buildNotification(text))
     }
 }

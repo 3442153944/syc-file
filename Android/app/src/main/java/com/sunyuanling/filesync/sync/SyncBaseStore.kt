@@ -46,13 +46,19 @@ object SyncBaseStore {
 
     private fun key(folderId: Long, rel: String) = "$folderId|$rel"
 
-    fun load() {
-        runCatching {
-            if (!storeFile.exists()) return
-            val loaded = json.decodeFromString<Map<String, BaseEntry>>(storeFile.readText())
-            map.clear()
-            map.putAll(loaded)
-        }.onFailure { Log.w(TAG, "读取基线失败: ${it.message}") }
+    private var loaded = false
+    @Synchronized
+    fun load(): Boolean {
+        if (loaded) return true
+        return runCatching {
+            if (storeFile.exists()) {
+                val entries = json.decodeFromString<Map<String, BaseEntry>>(storeFile.readText())
+                map.clear()
+                map.putAll(entries)
+            }
+            loaded = true
+            true
+        }.onFailure { Log.w(TAG, "读取基线失败: ${it.message}") }.getOrDefault(false)
     }
 
     /** 防抖落盘：同步高峰期避免每个文件写一次 JSON。 */
@@ -64,7 +70,9 @@ object SyncBaseStore {
         }
     }
 
+    @Synchronized
     fun flush() {
+        if (!loaded) return
         runCatching {
             storeFile.parentFile?.mkdirs()
             storeFile.writeText(json.encodeToString(map.toMap()))

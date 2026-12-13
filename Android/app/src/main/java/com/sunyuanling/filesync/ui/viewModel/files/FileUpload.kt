@@ -24,7 +24,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 
+// 首页返回栈是登录后的共享作用域，离开上传页时保留任务，退出账号后自动清理。
+@androidx.compose.runtime.Composable
+fun sharedUpload(controller: androidx.navigation.NavController): FileUploadViewModel {
+    val entry = androidx.compose.runtime.remember(controller) {
+        controller.getBackStackEntry(com.sunyuanling.filesync.router.HomeDestination)
+    }
+    return androidx.lifecycle.viewmodel.compose.viewModel(viewModelStoreOwner = entry)
+}
+
 class FileUploadViewModel(app: Application) : AndroidViewModel(app) {
+    private val _lastResult = MutableStateFlow<String?>(null)
+    val lastResult: StateFlow<String?> = _lastResult
 
     private val _uploadState = MutableStateFlow<UploadState>(UploadState.Idle)
     val uploadState: StateFlow<UploadState> = _uploadState
@@ -32,15 +43,10 @@ class FileUploadViewModel(app: Application) : AndroidViewModel(app) {
     private val _selectedFiles = MutableStateFlow<List<UploadFileInfo>>(emptyList())
     val selectedFiles: StateFlow<List<UploadFileInfo>> = _selectedFiles
 
-    private val _targetPath = MutableStateFlow("")
-    val targetPath: StateFlow<String> = _targetPath
-
     private val _currentUploadProgress = MutableStateFlow<UploadProgress?>(null)
     val currentUploadProgress: StateFlow<UploadProgress?> = _currentUploadProgress
 
-    //可用磁盘列表
-    private val _availableDisks = MutableStateFlow<List<String>>(emptyList())
-    val availableDisks: StateFlow<List<String>> = _availableDisks
+    private var spaceJob: Job? = null
 
     /** 当前上传协程引用，便于取消。 */
     private var uploadJob: Job? = null
@@ -58,29 +64,30 @@ class FileUploadViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshUploadSpace() {
-        viewModelScope.launch {
-            _spaceError.value = null
-            FileApi.uploadSpace().onSuccess { response ->
-                _space.value = response.data
-                val current = response.data
-                if (current != null) {
-                    if (_targetPath.value.isEmpty()) _targetPath.value = current.defaultPath.ifEmpty { current.path }
-                    if (!current.enabled || current.frozen) _spaceError.value = "上传空间已停用或到期"
-                } else {
-                    // 超级管理员没有独立账号空间时，仍可使用服务端允许的目录。
-                    FileApi.getAvailableDisks().onSuccess { disks ->
-                        if (_targetPath.value.isEmpty()) _targetPath.value = disks.data?.allowedDisks
-                            ?.firstOrNull { it.isAccessible }?.path.orEmpty()
-                        if (_targetPath.value.isEmpty()) _spaceError.value = "尚未分配可用上传空间"
-                    }.onFailure { _spaceError.value = it.message ?: "读取上传目录失败" }
-                }
-            }.onFailure { _spaceError.value = it.message ?: "读取上传空间失败" }
+        if (spaceJob?.isActive == true) return
+        spaceJob = viewModelScope.launch { readSpace() }
+    }
+
+    private suspend fun readSpace(): UploadSpace? {
+        _spaceError.value = null
+        val result = FileApi.uploadSpace()
+        coroutineContext.ensureActive()
+        val current = result.getOrNull()?.data
+        _space.value = current
+        _spaceError.value = when {
+            result.isFailure -> "读取上传空间失败，请检查网络后重试"
+            current == null -> "尚未分配上传空间，请联系管理员"
+            !current.enabled || current.frozen -> "上传空间已停用或到期"
+            current.defaultPath.isBlank() -> "上传位置尚未配置，请联系管理员"
+            else -> null
         }
+        return current.takeIf { _spaceError.value == null }
     }
 
     fun importFiles(uris: List<Uri>) {
         if (uris.isEmpty() || importJob?.isActive == true || uploadJob?.isActive == true) return
         importJob = viewModelScope.launch {
+            _uploadState.value = UploadState.Idle
             _importing.value = true
             var pending: File? = null
             try {
@@ -103,7 +110,7 @@ class FileUploadViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _uploadState.value = UploadState.Error(error.message ?: "导入文件失败")
+                _uploadState.value = UploadState.Error("无法导入文件，请检查文件访问权限和设备剩余空间")
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
                     pending?.let { UploadStaging.remove(stagingRoot, it.absolutePath) }
@@ -111,14 +118,6 @@ class FileUploadViewModel(app: Application) : AndroidViewModel(app) {
                 _importing.value = false
             }
         }
-    }
-
-    fun setTargetPath(path: String) {
-        _targetPath.value = path
-    }
-
-    fun addFiles(files: List<UploadFileInfo>) {
-        _selectedFiles.value += files
     }
 
     fun removeFile(file: UploadFileInfo) {
@@ -141,17 +140,20 @@ class FileUploadViewModel(app: Application) : AndroidViewModel(app) {
             _uploadState.value = UploadState.Error("请选择要上传的文件")
             return
         }
-        if (_targetPath.value.isEmpty()) {
-            _uploadState.value = UploadState.Error("请选择目标路径")
-            return
-        }
         // 已有上传在跑，忽略再次触发
         if (uploadJob?.isActive == true) return
         val files = _selectedFiles.value.toList()
-        val destination = normalizePath(_targetPath.value)
 
         uploadJob = viewModelScope.launch {
             _uploadState.value = UploadState.Uploading
+            // 共享页面可能已长时间驻留。每批按服务端的最新规则确定位置。
+            spaceJob?.join()
+            val current = readSpace()
+            if (current == null) {
+                _uploadState.value = UploadState.Idle
+                return@launch
+            }
+            val destination = normalizePath(current.defaultPath)
             var successCount = 0
             var failCount = 0
 
@@ -196,7 +198,9 @@ class FileUploadViewModel(app: Application) : AndroidViewModel(app) {
 
                     if (result.isSuccess) {
                         successCount++
-                        Log.d("FileUpload", "上传成功: ${fileInfo.name} -> ${result.getOrNull()?.storagePath}")
+                        // 后台完成也要移出队列，重试时只发送未完成的文件。
+                        _selectedFiles.value = _selectedFiles.value - fileInfo
+                        viewModelScope.launch(Dispatchers.IO) { UploadStaging.remove(stagingRoot, fileInfo.path) }
                     } else {
                         failCount++
                         Log.e("FileUpload", "上传失败: ${fileInfo.name}", result.exceptionOrNull())
@@ -211,6 +215,8 @@ class FileUploadViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             _currentUploadProgress.value = null
+            _lastResult.value = if (failCount == 0) "已上传 $successCount 个文件"
+                else "上传成功 $successCount 个，失败 $failCount 个"
             _uploadState.value = if (failCount == 0) {
                 UploadState.Success(successCount)
             } else {
@@ -226,6 +232,7 @@ class FileUploadViewModel(app: Application) : AndroidViewModel(app) {
         uploadJob = null
         _currentUploadProgress.value = null
         _uploadState.value = UploadState.Idle
+        _lastResult.value = "上传已取消"
     }
 
     fun resetState() {

@@ -10,8 +10,9 @@ enum class TopLevelDestination(
     val label: String,
     val icon: ImageVector
 ) {
-    HOME(HomeDestination::class, "主页", Icons.Default.Home),
+    HOME(HomeDestination::class, "首页", Icons.Default.Home),
     FILES(FilesDestination::class, "文件", Icons.Default.Folder),
+    TRANSFERS(TransferDestination::class, "传输", Icons.Default.SwapVert),
     MONITOR(MonitorDestination::class, "监控", Icons.Default.Monitor),
-    PERSONAL(PersonalDestination::class, "个人中心", Icons.Default.Person)
+    PERSONAL(PersonalDestination::class, "我的", Icons.Default.Person)
 }

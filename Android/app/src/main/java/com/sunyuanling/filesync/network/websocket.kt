@@ -33,7 +33,7 @@ object WebSocketManager {
         .build()
 
     /** 当前 WebSocket 连接 */
-    private var webSocket: WebSocket? = null
+    @Volatile private var webSocket: WebSocket? = null
 
     /** 是否正在连接中 */
     private val isConnecting = AtomicBoolean(false)
@@ -104,8 +104,9 @@ object WebSocketManager {
     /**
      * 执行连接（内部方法）
      */
+    @Synchronized
     private fun doConnect(token: String) {
-        if (isConnecting.getAndSet(true)) {
+        if (!shouldReconnect.get() || isConnected() || isConnecting.getAndSet(true)) {
             return
         }
 
@@ -125,6 +126,7 @@ object WebSocketManager {
             webSocket = client.newWebSocket(request, object : WebSocketListener() {
 
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (webSocket !== this@WebSocketManager.webSocket) return
                     isConnecting.set(false)
                     reconnectAttempts = 0
                     _connectionState.value = WsState.Connected
@@ -148,6 +150,7 @@ object WebSocketManager {
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (webSocket !== this@WebSocketManager.webSocket) return
                     isConnecting.set(false)
                     _connectionState.value = WsState.Disconnected
 
@@ -161,6 +164,7 @@ object WebSocketManager {
                     t: Throwable,
                     response: Response?
                 ) {
+                    if (webSocket !== this@WebSocketManager.webSocket) return
                     isConnecting.set(false)
                     val errorMsg = t.message ?: "未知错误"
                     Log.e(TAG, "连接失败: $errorMsg", t)
@@ -289,8 +293,10 @@ object WebSocketManager {
     /**
      * 断开连接
      */
+    @Synchronized
     fun disconnect() {
         shouldReconnect.set(false)
+        isConnecting.set(false)
         cancelReconnect()
         cleanupOldConnection()
         _connectionState.value = WsState.Disconnected

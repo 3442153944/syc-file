@@ -75,9 +75,10 @@ fun TransferItemCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val history = item.sourceDownloadId == null
             // 文件信息行
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -87,6 +88,7 @@ fun TransferItemCard(
                 if (isMultiSelect) {
                     Checkbox(
                         checked = isSelected,
+                        enabled = history,
                         onCheckedChange = { onClick() },
                         modifier = Modifier.size(40.dp)
                     )
@@ -117,6 +119,7 @@ fun TransferItemCard(
                         item.name,
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis,
                         maxLines = 1
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -125,6 +128,10 @@ fun TransferItemCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (item.startTime > 0 && history) {
+                            Text(formatDate("MM-dd HH:mm", item.startTime), style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         if (item.isDir && item.childrenCount > 0) {
                             Text(
                                 "· ${item.childrenCount} 项",
@@ -136,10 +143,13 @@ fun TransferItemCard(
                 }
 
                 TransferStatusChip(item.status)
+                if (!isMultiSelect && history && item.status.canDelete) {
+                    IconButton(onClick = onRemove) { Icon(Icons.Default.Delete, "删除记录", Modifier.size(18.dp)) }
+                }
             }
 
             // 时间信息
-            if (item.startTime > 0) {
+            if (item.startTime > 0 && !history) {
                 Text(
                     formatDate("yyyy-MM-dd HH:mm:ss", item.startTime),
                     style = MaterialTheme.typography.labelSmall,
@@ -148,7 +158,7 @@ fun TransferItemCard(
             }
 
             // 进度条
-            if (item.status.showProgress) {
+            if (!history && item.status.showProgress) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -176,7 +186,7 @@ fun TransferItemCard(
             }
 
             // 错误信息
-            if (item.status == FileTransferStatus.FAILED && item.errorMessage != null) {
+            if (!history && item.status == FileTransferStatus.FAILED && item.errorMessage != null) {
                 Text(
                     item.errorMessage,
                     style = MaterialTheme.typography.bodySmall,
@@ -185,7 +195,7 @@ fun TransferItemCard(
             }
 
             // 操作按钮：多选模式下隐藏
-            if (!isMultiSelect) {
+            if (!isMultiSelect && !history) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,

@@ -1,5 +1,6 @@
 package com.sunyuanling.filesync.ui.components.serverSetting
 
+import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
@@ -24,7 +25,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,7 +37,14 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.sunyuanling.filesync.AppConfig
 import com.sunyuanling.filesync.service.SyncKeepAliveService
-import com.sunyuanling.filesync.util.RootHelper
+import com.sunyuanling.filesync.service.SyncPowerPolicy
+import com.sunyuanling.filesync.sync.SyncEngine
+import com.sunyuanling.filesync.network.Request
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.launch
+import android.widget.Toast
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,16 +56,27 @@ fun SyncSettingsScreen(navController: NavController) {
     var persistentDownload by remember { mutableStateOf(AppConfig.persistentDownloadEnabled) }
     var forceKeepAlive by remember { mutableStateOf(AppConfig.forceKeepAliveEnabled) }
 
-    // 持久化续传开关仅 Root 模式下可见
-    var isRooted by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        isRooted = RootHelper.isDeviceRooted() && RootHelper.checkRootAccess()
-    }
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var rootPower by remember { mutableStateOf(SyncPowerPolicy.managed(context)) }
+    val running by SyncKeepAliveService.running.collectAsState()
+    val recovery by SyncKeepAliveService.recovery.collectAsState()
 
     // 是否已在电池优化白名单
     val powerManager = remember { context.getSystemService(PowerManager::class.java) }
     var ignoringBattery by remember {
         mutableStateOf(powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true)
+    }
+
+    val notifications = remember { context.getSystemService(NotificationManager::class.java) }
+    var notificationsEnabled by remember { mutableStateOf(true) }
+    var channelEnabled by remember { mutableStateOf(true) }
+    LifecycleResumeEffect(Unit) {
+        notificationsEnabled = notifications.areNotificationsEnabled()
+        channelEnabled = notifications.getNotificationChannel(SyncKeepAliveService.CHANNEL_ID)?.importance !=
+            NotificationManager.IMPORTANCE_NONE
+        ignoringBattery = SyncPowerPolicy.exempt(context)
+        onPauseOrDispose {}
     }
 
     Scaffold(
@@ -71,19 +89,37 @@ fun SyncSettingsScreen(navController: NavController) {
                     }
                 },
                 actions = {
-                    TextButton(onClick = {
-                        AppConfig.autoSyncEnabled = autoSync
-                        AppConfig.autoSyncIntervalMs = intervalMinutes * 60_000L
-                        AppConfig.syncOnWifiOnly = wifiOnly
-                        AppConfig.persistentDownloadEnabled = persistentDownload
-                        val keepAliveChanged = AppConfig.forceKeepAliveEnabled != forceKeepAlive
-                        AppConfig.forceKeepAliveEnabled = forceKeepAlive
-                        ConfigManager.save()
-                        if (keepAliveChanged) {
-                            if (forceKeepAlive) SyncKeepAliveService.start(context)
-                            else SyncKeepAliveService.stop(context)
+                    TextButton(enabled = !saving, onClick = {
+                        saving = true
+                        scope.launch {
+                            try {
+                                val wantRoot = forceKeepAlive && rootPower
+                                if (!SyncPowerPolicy.change(context.applicationContext, wantRoot)) {
+                                    rootPower = SyncPowerPolicy.managed(context)
+                                    Toast.makeText(context, "电池优化设置未生效，请检查 Root 授权后重试", Toast.LENGTH_LONG).show()
+                                    return@launch
+                                }
+                                rootPower = SyncPowerPolicy.managed(context)
+                                ignoringBattery = SyncPowerPolicy.exempt(context)
+                                AppConfig.autoSyncEnabled = autoSync
+                                AppConfig.autoSyncIntervalMs = intervalMinutes * 60_000L
+                                AppConfig.syncOnWifiOnly = wifiOnly
+                                AppConfig.persistentDownloadEnabled = persistentDownload
+                                AppConfig.forceKeepAliveEnabled = forceKeepAlive
+                                ConfigManager.save()
+                                val loggedIn = Request.hasToken()
+                                if (autoSync && loggedIn) {
+                                    SyncEngine.start(context)
+                                    SyncEngine.triggerCatchUp()
+                                } else SyncEngine.stop()
+                                if (forceKeepAlive && loggedIn) SyncKeepAliveService.start(context)
+                                else SyncKeepAliveService.stop(context)
+                                Toast.makeText(context, "同步设置已保存", Toast.LENGTH_SHORT).show()
+                            } catch (_: java.io.IOException) {
+                                Toast.makeText(context, "无法保存设置，请检查存储权限", Toast.LENGTH_LONG).show()
+                            } finally { saving = false }
                         }
-                    }) { Text("保存") }
+                    }) { Text(if (saving) "保存中" else "保存") }
                 }
             )
         }
@@ -117,7 +153,7 @@ fun SyncSettingsScreen(navController: NavController) {
             if (autoSync) {
                 SettingsSliderItem(
                     label = "同步间隔",
-                    subtitle = "自动同步触发频率",
+                    subtitle = "实时服务运行时的补同步间隔",
                     value = intervalMinutes,
                     range = 1..60,
                     unit = " 分钟",
@@ -130,15 +166,43 @@ fun SyncSettingsScreen(navController: NavController) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column {
                     SettingsSwitchItem(
-                        label = "强制保活",
-                        subtitle = if (isRooted)
-                            "前台服务常驻通知，退后台仍保持同步连接；Root 设备可另挂 LSPosed 看门狗模块守护进程"
-                        else
-                            "前台服务常驻通知，退后台仍保持同步连接；建议同时加入电池优化白名单，否则可能被系统回收",
+                        label = "后台保活",
+                        subtitle = when {
+                            running -> "实时服务运行中 · 通知栏查看网速和同步状态"
+                            recovery -> "系统定时补同步已安排"
+                            AppConfig.forceKeepAliveEnabled -> "实时服务已停止，保存设置可重新启动"
+                            else -> "划掉最近任务后保持同步连接"
+                        },
                         checked = forceKeepAlive,
                         onCheckedChange = { forceKeepAlive = it }
                     )
-                    if (forceKeepAlive && !ignoringBattery) {
+                    if (forceKeepAlive && (!notificationsEnabled || !channelEnabled)) {
+                        TextButton(onClick = {
+                            val intent = if (!notificationsEnabled) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            else Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_CHANNEL_ID, SyncKeepAliveService.CHANNEL_ID)
+                            context.startActivity(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                        }) { Text("通知已关闭，前往系统设置开启") }
+                    }
+                    if (forceKeepAlive) {
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        SettingsSwitchItem(
+                            label = "Root 增强",
+                            subtitle = if (ignoringBattery && !rootPower) "已有电池豁免，无需再次授权"
+                                else "保存时请求 Root，仅为本应用设置电池豁免。关闭时撤销。",
+                            checked = rootPower,
+                            enabled = !saving && (!ignoringBattery || rootPower),
+                            onCheckedChange = { rootPower = it }
+                        )
+                        if (autoSync) Text(
+                            if (recovery) "系统补同步已安排 · 最短 ${maxOf(15, intervalMinutes)} 分钟"
+                            else "系统补同步最短 15 分钟，实际时间由系统调度",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+                    if (forceKeepAlive && !ignoringBattery && !rootPower) {
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         TextButton(
                             onClick = {
@@ -160,7 +224,7 @@ fun SyncSettingsScreen(navController: NavController) {
                             },
                             modifier = Modifier.padding(horizontal = 8.dp)
                         ) { Text("加入电池优化白名单（当前未加入）", fontSize = 13.sp) }
-                    } else if (forceKeepAlive) {
+                    } else if (forceKeepAlive && ignoringBattery) {
                         Text(
                             text = "已在电池优化白名单",
                             fontSize = 12.sp,
@@ -171,18 +235,16 @@ fun SyncSettingsScreen(navController: NavController) {
                 }
             }
 
-            // 持久化续传（仅 Root 模式可见）
-            if (isRooted) {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column {
-                        SettingsSwitchItem(
-                            label = "持久化续传（Root）",
-                            subtitle = "未完成任务本地持久化，app 结束/重启后自动恢复续传；",
-                            checked = persistentDownload,
-                            onCheckedChange = { persistentDownload = it }
-                        )
-                    }
+            // 恢复下载队列使用应用自身存储，不需要探测 Root。
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    SettingsSwitchItem(
+                        label = "恢复未完成下载",
+                        subtitle = "重新打开应用后恢复下载队列",
+                        checked = persistentDownload,
+                        onCheckedChange = { persistentDownload = it }
+                    )
                 }
             }
         }

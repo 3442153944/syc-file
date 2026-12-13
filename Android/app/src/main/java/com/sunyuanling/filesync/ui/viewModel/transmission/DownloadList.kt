@@ -22,8 +22,9 @@ class DownloadListViewModel(application: Application) : AndroidViewModel(applica
         path: String,
         name: String,
         saveDir: File,
-        deviceId: String? = null
-    ) = DownloadController.addDownload(path, name, saveDir, deviceId)
+        deviceId: String? = null,
+        size: Long = 0L
+    ) = DownloadController.addDownload(path, name, saveDir, deviceId, size)
 
     fun pauseDownload(downloadId: String) =
         DownloadController.pauseDownload(downloadId)

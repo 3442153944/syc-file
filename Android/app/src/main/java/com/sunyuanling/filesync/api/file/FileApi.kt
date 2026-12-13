@@ -53,6 +53,8 @@ object FileApi {
         val base = "${AppConfig.getBaseUrl()}/v1${ApiRoutes.FILE_THUMBNAIL}"
         val queryMap = linkedMapOf("path" to path, "name" to name, "w" to width.toString())
         if (version > 0) queryMap["v"] = version.toString()
+        // 服务端鉴权同时校验 token 绑定的设备；Coil 无法带自定义头，只能把本机 device_id 放 query
+        Request.deviceId().takeIf { it.isNotEmpty() }?.let { queryMap["device_id"] = it }
         Request.getToken()?.takeIf { it.isNotEmpty() }?.let { queryMap["token"] = it }
         return "$base?" + queryMap.entries.joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
     }
@@ -62,16 +64,28 @@ object FileApi {
      * 此场景无法通过 header 携带 token（例如使用 PRDownloader 等第三方库直接下载），
      * 故将 token 作为 query 参数传递。
      *
-     * @return 完整 URL，如 https://ddns.sunyuanling.cn:8891/v1/file/download?path=...&name=...&token=...
+     * 注意：服务端 Auth 中间件除了 token 还校验设备绑定（Device-Id 头或 device_id 参数），
+     * PRDownloader / ExoPlayer / Coil 都走自己的 HTTP 栈、带不了自定义头，漏掉 device_id
+     * 会拿到 HTTP 200 + {"code":401} 的 JSON 并被当成文件落盘（61 字节）。
+     * 因此这里必须拼本机 device_id（与登录时写入 token 的 ANDROID_ID 一致）。
+     *
+     * @return 完整 URL，如 https://host/v1/file/download?path=...&name=...&device_id=...&token=...
      */
-    suspend fun buildDownloadUrl(params: DownloadParams): String {
+    suspend fun buildDownloadUrl(params: DownloadParams, preview: Boolean = false): String {
         val base = "${AppConfig.getBaseUrl()}/v1${ApiRoutes.FILE_DOWNLOAD}"
         val token = Request.getToken()
-        val queryMap = mutableMapOf<String, String>()
+        val localDeviceId = Request.deviceId()
+        val queryMap = linkedMapOf<String, String>()
         queryMap["path"] = params.path
+        if (preview) queryMap["preview"] = "1"
         queryMap["name"] = params.name
-        if (params.deviceId.isNotEmpty()) {
-            queryMap["device_id"] = params.deviceId
+        if (localDeviceId.isNotEmpty()) {
+            // 鉴权字段，必须是本机设备号
+            queryMap["device_id"] = localDeviceId
+        }
+        if (params.deviceId.isNotEmpty() && params.deviceId != localDeviceId) {
+            // 远端来源设备只用于下载历史归属，不能覆盖鉴权用的 device_id
+            queryMap["source_device_id"] = params.deviceId
         }
         if (!token.isNullOrEmpty()) {
             queryMap["token"] = token

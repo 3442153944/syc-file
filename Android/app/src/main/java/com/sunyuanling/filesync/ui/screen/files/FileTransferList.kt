@@ -39,6 +39,9 @@ fun FileTransferListScreen(
     navController: NavController,
     viewModel: FileTransferListViewModel = viewModel()
 ) {
+    val uploads = com.sunyuanling.filesync.ui.viewModel.files.sharedUpload(navController)
+    val progress by uploads.currentUploadProgress.collectAsState()
+    val result by uploads.lastResult.collectAsState()
     val transferItems by viewModel.transferItems.collectAsState()
     val filterStatus by viewModel.filterStatus.collectAsState()
     val sortBy by viewModel.sortBy.collectAsState()
@@ -52,12 +55,17 @@ fun FileTransferListScreen(
     var showFilterMenu by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
 
+    val quick = visibleQuickTasks()
+    val recentQuick = quick.take(maxOf(1, quick.count { it.running }))
     val filteredItems = remember(transferItems, filterStatus, sortBy) {
         viewModel.getFilteredAndSortedItems()
     }
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    LaunchedEffect(quick.firstOrNull()?.id) {
+        if (quick.firstOrNull()?.running == true) listState.scrollToItem(0)
+    }
 
     // 记录无限下滑，往下翻过一屏后给出「回到顶部」
     val showBackToTop by remember { derivedStateOf { listState.firstVisibleItemIndex > 4 } }
@@ -131,7 +139,7 @@ fun FileTransferListScreen(
                             Text("传输列表")
                             if (total > 0) {
                                 Text(
-                                    "共 $total 条记录",
+                                    "下载记录 · $total 条",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -204,60 +212,94 @@ fun FileTransferListScreen(
             onRefresh = { viewModel.loadTransferHistory() },
             modifier = modifier.fillMaxSize().padding(padding)
         ) {
-            if (filteredItems.isEmpty() && !isLoading) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Default.CloudQueue, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.outline)
-                        Text("暂无传输记录", color = MaterialTheme.colorScheme.outline)
-                        TextButton(onClick = { viewModel.loadTransferHistory() }) { Text("点击刷新") }
+            Column(Modifier.fillMaxSize()) {
+                if (!isMultiSelect) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            val task = progress
+                            Text(task?.let { "正在上传 · ${it.currentIndex}/${it.totalCount}" } ?: result ?: "上传文件",
+                                style = MaterialTheme.typography.titleMedium)
+                            if (task != null) {
+                                Text(task.fileName, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis)
+                                LinearProgressIndicator({ task.progress }, Modifier.fillMaxWidth())
+                            }
+                        }
+                        TextButton({ navController.navigate(com.sunyuanling.filesync.router.FileUploadDestination) }) {
+                            Text(if (progress == null) "新建上传" else "管理上传")
+                        }
                     }
                 }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(filteredItems, key = { it.id }) { item ->
-                        val isSelected = selectedItems.any { it.id == item.id }
-                        TransferItemCard(
-                            item = item,
-                            isMultiSelect = isMultiSelect,
-                            isSelected = isSelected,
-                            onLongClick = { viewModel.enterMultiSelect(item) },
-                            onClick = {
-                                if (isMultiSelect) {
-                                    viewModel.toggleSelectItem(item)
-                                } else if (item.isDir) {
-                                    // 目录不能预览
-                                } else if (item.sourcePath.isNotEmpty()) {
-                                    // 单击 → 在线预览（与文件页一致；不支持的类型在预览页给下载入口）
-                                    navController.navigate(
-                                        PreviewDestination(
-                                            path = item.sourcePath,
-                                            name = item.name,
-                                            size = item.size,
-                                            extension = item.name.substringAfterLast('.', "")
-                                        )
-                                    )
-                                } else {
-                                    viewModel.showError("这条记录没有保存文件路径，无法预览")
-                                }
-                            },
-                            onRetry = { viewModel.retryTransfer(item.id) },
-                            onCancel = { viewModel.cancelTransfer(item.id) },
-                            onPause = { viewModel.pauseTransfer(item.id) },
-                            onResume = { viewModel.resumeTransfer(item.id) },
-                            onRemove = { viewModel.deleteDownloadHistory(listOf(item.id)) }
-                        )
+                if (filteredItems.isEmpty() && !isLoading && quick.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.CloudQueue, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.outline)
+                            Text("暂无传输记录", color = MaterialTheme.colorScheme.outline)
+                            TextButton(onClick = { viewModel.loadTransferHistory() }) { Text("点击刷新") }
+                        }
                     }
-                    if (isLoading && transferItems.isNotEmpty()) {
-                        item {
-                            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!isMultiSelect && quick.isNotEmpty()) {
+                            item("quick-header") {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("快传", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                                    TextButton(onClick = { navController.navigate(com.sunyuanling.filesync.router.QuickShareDestination) }) {
+                                        Text("全部快传 · ${quick.size}  ›")
+                                    }
+                                }
+                            }
+                            items(recentQuick, key = { "quick-" + it.id }) { QuickTaskRow(it) }
+                            item("download-header") { Text("下载", style = MaterialTheme.typography.titleMedium) }
+                        }
+                        items(filteredItems, key = { it.id }) { item ->
+                            val isSelected = selectedItems.any { it.id == item.id }
+                            TransferItemCard(
+                                item = item,
+                                isMultiSelect = isMultiSelect,
+                                isSelected = isSelected,
+                                onLongClick = { viewModel.enterMultiSelect(item) },
+                                onClick = {
+                                    if (isMultiSelect) {
+                                        viewModel.toggleSelectItem(item)
+                                    } else if (item.isDir) {
+                                        // 目录不能预览
+                                    } else if (item.sourcePath.isNotEmpty()) {
+                                        // 单击 → 在线预览（与文件页一致；不支持的类型在预览页给下载入口）
+                                        navController.navigate(
+                                            PreviewDestination(
+                                                path = item.sourcePath,
+                                                name = item.name,
+                                                size = item.size,
+                                                extension = item.name.substringAfterLast('.', "")
+                                            )
+                                        )
+                                    } else {
+                                        viewModel.showError("这条记录没有保存文件路径，无法预览")
+                                    }
+                                },
+                                onRetry = { viewModel.retryTransfer(item.id) },
+                                onCancel = { viewModel.cancelTransfer(item.id) },
+                                onPause = { viewModel.pauseTransfer(item.id) },
+                                onResume = { viewModel.resumeTransfer(item.id) },
+                                onRemove = {
+                                    val localId = item.sourceDownloadId
+                                    if (localId == null) viewModel.deleteDownloadHistory(listOf(item.id))
+                                    else com.sunyuanling.filesync.ui.viewModel.data.DownloadController.removeDownload(localId)
+                                }
+                            )
+                        }
+                        if (isLoading && transferItems.isNotEmpty()) {
+                            item {
+                                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                }
                             }
                         }
                     }
@@ -270,6 +312,16 @@ fun FileTransferListScreen(
 @Composable
 fun TransferStatusChip(status: FileTransferStatus) {
     val (backgroundColor, contentColor, icon) = when (status) {
+        FileTransferStatus.UNCONFIRMED -> Triple(
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            Icons.Default.History
+        )
+        FileTransferStatus.VERIFYING -> Triple(
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer,
+            Icons.Default.Verified
+        )
         FileTransferStatus.WAITING -> Triple(
             MaterialTheme.colorScheme.secondaryContainer,
             MaterialTheme.colorScheme.onSecondaryContainer,
@@ -278,7 +330,7 @@ fun TransferStatusChip(status: FileTransferStatus) {
         FileTransferStatus.TRANSFERRING -> Triple(
             MaterialTheme.colorScheme.primaryContainer,
             MaterialTheme.colorScheme.onPrimaryContainer,
-            Icons.Default.CloudUpload
+            Icons.Default.CloudDownload
         )
         FileTransferStatus.PAUSED -> Triple(
             MaterialTheme.colorScheme.surfaceVariant,
@@ -286,8 +338,8 @@ fun TransferStatusChip(status: FileTransferStatus) {
             Icons.Default.Pause
         )
         FileTransferStatus.COMPLETED -> Triple(
-            MaterialTheme.colorScheme.tertiaryContainer,
-            MaterialTheme.colorScheme.onTertiaryContainer,
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer,
             Icons.Default.CheckCircle
         )
         FileTransferStatus.FAILED -> Triple(

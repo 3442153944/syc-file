@@ -17,6 +17,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sunyuanling.filesync.api.file.DiskInfo
+import com.sunyuanling.filesync.ui.theme.AppTheme
 
 @Composable
 fun DiskCard(
@@ -30,10 +31,11 @@ fun DiskCard(
         label = "progress"
     )
 
+    // 与桌面端容量规范一致：<75% 主色，75–90% 警告，≥90% 错误
     val progressColor = when {
-        disk.usedPercent >= 90.0 -> Color(0xFFE53935)
-        disk.usedPercent >= 70.0 -> Color(0xFFFFA726)
-        else -> Color(0xFF66BB6A)
+        disk.usedPercent >= 90.0 -> AppTheme.colors.error.base
+        disk.usedPercent >= 75.0 -> AppTheme.colors.warning.base
+        else -> MaterialTheme.colorScheme.primary
     }
 
     Card(
@@ -42,7 +44,7 @@ fun DiskCard(
         onClick = { onClick?.invoke() }
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -60,7 +62,7 @@ fun DiskCard(
                     ) {
                         Text(
                             text = disk.mountpoint,
-                            fontSize = 18.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.MiddleEllipsis,
@@ -70,15 +72,15 @@ fun DiskCard(
                         if (disk.isSsd) {
                             DiskTag(
                                 text = "SSD",
-                                containerColor = Color(0xFF2196F3),
-                                contentColor = Color.White
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
                         if (!disk.isAllowed) {
                             DiskTag(
                                 text = "禁用",
-                                containerColor = Color(0xFF9E9E9E),
-                                contentColor = Color.White
+                                containerColor = AppTheme.colors.neutral.container,
+                                contentColor = AppTheme.colors.neutral.onContainer
                             )
                         }
                     }
@@ -116,7 +118,7 @@ fun DiskCard(
             ) {
                 Text(
                     text = "已用 ${formatSize(disk.used)}",
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -124,7 +126,7 @@ fun DiskCard(
                 )
                 Text(
                     text = "可用 ${disk.freeGb}",
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -133,7 +135,7 @@ fun DiskCard(
                 )
                 Text(
                     text = "总计 ${disk.totalGb}",
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

@@ -91,7 +91,6 @@ fun FileScreen(
     val fileData by fileListViewModel.fileData.collectAsState()
     val fileLoading by fileListViewModel.loading.collectAsState()
     val fileError by fileListViewModel.error.collectAsState()
-    val pathStack by fileListViewModel.pathStack.collectAsState()
 
     // 用 rememberSaveable：导航到预览页会销毁本界面的 composition，返回时需恢复
     // "正在浏览某磁盘"这一状态，否则会退回磁盘列表（文件主页）
@@ -119,37 +118,17 @@ fun FileScreen(
     // 切换目录时退出多选
     LaunchedEffect(fileData?.currentPath) { exitSelection() }
 
-    // 判断是否在磁盘根目录
-    val isAtDiskRoot = remember(fileData, currentDiskPath) {
-        val parentPath = fileData?.parentPath
-        parentPath.isNullOrEmpty() || parentPath == currentDiskPath
-    }
-
-    // 系统返回键处理
-    BackHandler(enabled = (currentDiskPath != null || selectionMode) && !showDirectoryPicker) {
+    // 仅沿进入目录的栈回退，避免根目录的不同分隔符导致反复加载。
+    fun goBack() {
         if (selectionMode) {
             exitSelection()
-            return@BackHandler
+        } else if (!fileListViewModel.navigateBack()) {
+            currentDiskPath = null
+            fileListViewModel.clearState()
         }
-        try {
-            when {
-                pathStack.isNotEmpty() -> {
-                    fileListViewModel.navigateBack()
-                }
-                !isAtDiskRoot && fileData?.parentPath?.isNotEmpty() == true -> {
-                    fileListViewModel.navigateToParent()
-                }
-                else -> {
-                    currentDiskPath = null
-                    fileListViewModel.clearState()
-                }
-            }
-        }
-        catch (e: Exception) {
-            e.printStackTrace()
-            Log.e("FileScreen", "BackHandler error: ${e.message}")
-        }
-
+    }
+    BackHandler(enabled = (currentDiskPath != null || selectionMode) && !showDirectoryPicker) {
+        goBack()
     }
 
     // 检测 Root 状态
@@ -170,7 +149,8 @@ fun FileScreen(
                         path = item.path,
                         name = item.name,
                         saveDir = dir,
-                        deviceId = null
+                        deviceId = null,
+                        size = item.size
                     )
                 }
                 showDirectoryPicker = false
@@ -196,7 +176,9 @@ fun FileScreen(
         LaunchedEffect(currentDiskPath) {
             val cp = currentDiskPath ?: return@LaunchedEffect
             val loadedPath = fileData?.currentPath
-            val belongsToDisk = loadedPath != null && loadedPath.startsWith(cp, ignoreCase = true)
+            val root = cp.replace('\\', '/').trimEnd('/') + "/"
+            val belongsToDisk = loadedPath != null &&
+                (loadedPath.replace('\\', '/').trimEnd('/') + "/").startsWith(root, ignoreCase = root.contains(':'))
             if (!belongsToDisk) {
                 fileListViewModel.loadDirectory(cp)
             }
@@ -205,32 +187,19 @@ fun FileScreen(
         LazyColumn(
             modifier = modifier
                 .fillMaxSize()
-                .padding(16.dp),
+                .padding(horizontal = com.sunyuanling.filesync.ui.theme.MobileLayout.edge),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            item {
-                FileListHeader(
-                    currentPath = fileData?.currentPath ?: currentDiskPath!!,
-                    canGoBack = true,
-                    loading = fileLoading,
-                    onBack = {
-                        when {
-                            pathStack.isNotEmpty() -> {
-                                fileListViewModel.navigateBack()
-                            }
-
-                            !isAtDiskRoot && fileData?.parentPath?.isNotEmpty() == true -> {
-                                fileListViewModel.navigateToParent()
-                            }
-
-                            else -> {
-                                currentDiskPath = null
-                                fileListViewModel.clearState()
-                            }
-                        }
-                    },
-                    onRefresh = { fileListViewModel.refresh() }
-                )
+            stickyHeader {
+                androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.background) {
+                    FileListHeader(
+                        currentPath = fileData?.currentPath ?: currentDiskPath.orEmpty(),
+                        canGoBack = true,
+                        loading = fileLoading,
+                        onBack = ::goBack,
+                        onRefresh = { fileListViewModel.refresh() }
+                    )
+                }
             }
 
             fileData?.let { data ->
@@ -313,8 +282,8 @@ fun FileScreen(
         LazyColumn(
             modifier = modifier
                 .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = com.sunyuanling.filesync.ui.theme.MobileLayout.edge),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item {
                 DiskListHeader(
@@ -325,9 +294,6 @@ fun FileScreen(
                 )
             }
 
-            // 同步入口：设置（保活开关等）+ 同步列表（记录/待处理）
-            item { SyncSectionCard(navController = navController) }
-
             if (diskLoading) {
                 item { LoadingIndicator() }
             }
@@ -335,16 +301,6 @@ fun FileScreen(
             if (diskError != null) {
                 item { ErrorCard(message = diskError!!) }
             }
-            diskData?.allowedCount?.let {
-                if(it>0){
-                    item{
-                        Button(onClick = { navController.navigateToDetail(FileUploadDestination) }) {
-                            Text("上传文件")
-                        }
-                    }
-                }
-            }
-
             diskItems(
                 disks = diskData?.allowedDisks ?: emptyList(),
                 onDiskClick = { disk ->
@@ -352,6 +308,7 @@ fun FileScreen(
                 }
             )
 
+            item { SyncSectionCard(navController = navController) }
             val disabledDisks = diskData?.allDisks?.filter { !it.isAllowed } ?: emptyList()
             if (disabledDisks.isNotEmpty()) {
                 item {
@@ -364,7 +321,7 @@ fun FileScreen(
                     ) {
                         Text(
                             text = "其他磁盘（${disabledDisks.size}）",
-                            fontSize = 16.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.weight(1f)
                         )
@@ -447,13 +404,13 @@ private fun SyncEntryRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         icon()
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(text = title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Text(
                 text = subtitle,
                 fontSize = 12.sp,

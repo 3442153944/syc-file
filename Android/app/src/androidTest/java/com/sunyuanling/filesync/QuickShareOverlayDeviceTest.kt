@@ -42,8 +42,14 @@ class QuickShareOverlayDeviceTest {
             }
             event(MotionEvent.ACTION_DOWN, 450f, 1100f)
             delay(800)
-            repeat(30) { step -> event(MotionEvent.ACTION_MOVE, 450f - 330f * (step + 1) / 30, 1100f - 680f * (step + 1) / 30); delay(30) }
-            event(MotionEvent.ACTION_UP, 120f, 420f)
+            // 新开启的悬浮窗默认收在左边，投递到小条中心。
+            val targetX = 5f * context.resources.displayMetrics.density
+            repeat(30) { step ->
+                event(MotionEvent.ACTION_MOVE, 450f + (targetX - 450f) * (step + 1) / 30,
+                    1100f - 680f * (step + 1) / 30)
+                delay(30)
+            }
+            event(MotionEvent.ACTION_UP, targetX, 420f)
             created = withTimeout(20_000) {
                 while (true) {
                     val item = QuickShareController.tasks.value.firstOrNull { it.id !in oldIds && it.name == "drag-source.txt" }

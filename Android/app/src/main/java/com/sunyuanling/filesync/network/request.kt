@@ -106,6 +106,9 @@ object Request {
         appContext?.dataStore?.edit { preferences ->
             preferences.remove(TOKEN_KEY)
         }
+        appContext?.let { com.sunyuanling.filesync.service.SyncKeepAliveService.stop(it) }
+        com.sunyuanling.filesync.sync.SyncEngine.stop()
+        com.example.filesync.data.sync.WebSocketManager.disconnect()
         Log.d(TAG, "Token 已清除")
     }
 

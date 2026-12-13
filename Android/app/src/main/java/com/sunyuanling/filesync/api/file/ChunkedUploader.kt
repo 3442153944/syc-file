@@ -25,7 +25,8 @@ object ChunkedUploader {
         val resume: kotlinx.serialization.json.JsonElement? = null,
         val onSession: suspend (String) -> Unit = {},
         /** 平台节点注册表可显式注入；规划与选片仍由 Rust 决定。 */
-        val nodes: List<PlannerNode>? = null
+        val nodes: List<PlannerNode>? = null,
+        val onRouteCount: (Int) -> Unit = {}
     )
 
     data class Description(

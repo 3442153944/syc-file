@@ -132,7 +132,8 @@ class PreviewViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun buildUrl(args: PreviewDestination): String =
         FileApi.buildDownloadUrl(
-            DownloadParams(path = args.path, name = args.name, deviceId = args.deviceId)
+            DownloadParams(path = args.path, name = args.name, deviceId = args.deviceId),
+            preview = true
         )
 
     private suspend fun loadCache(

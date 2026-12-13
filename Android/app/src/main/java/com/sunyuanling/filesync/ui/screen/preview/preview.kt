@@ -48,6 +48,7 @@ import java.io.File
 fun PreviewScreen(
     args: PreviewDestination,
     onBackClick: () -> Unit,
+    onTransfers: () -> Unit,
 ) {
     val vm = viewModel<PreviewViewModel>()
     val downloadVm = viewModel<DownloadListViewModel>()
@@ -63,9 +64,22 @@ fun PreviewScreen(
             path = args.path,
             name = args.name,
             saveDir = dir,
-            deviceId = args.deviceId.ifBlank { null }
+            deviceId = args.deviceId.ifBlank { null },
+            size = args.size
         )
         Toast.makeText(context, "已加入下载队列", Toast.LENGTH_SHORT).show()
+    }
+
+    val media = state as? PreviewUiState.Media
+    if (media?.isVideo == true) {
+        val downloads by downloadVm.downloads.collectAsState()
+        val current = downloads.firstOrNull {
+            it.fileName == args.name && it.filePath == args.path &&
+                it.status in listOf(com.sunyuanling.filesync.dataClass.DownloadStatus.Downloading,
+                    com.sunyuanling.filesync.dataClass.DownloadStatus.Waiting)
+        }
+        VideoScreen(media.url, args.name, current?.progress, onBackClick, ::triggerDownload, onTransfers)
+        return
     }
 
     Scaffold(

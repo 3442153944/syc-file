@@ -45,7 +45,18 @@ object SyncPlanner {
             ?.edit()?.putString(KEY_STATE, stateJson)?.apply()
     }
 
+    // 下载独立缓存，避免把上行测速用于下行。节点 URL 和样本时效由 Rust 校验。
+    internal fun downloadState(): String? = appContext
+        ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        ?.getString("download_planner_state", null)
+
+    internal fun saveDownloadState(state: String) {
+        appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?.edit()?.putString("download_planner_state", state)?.apply()
+    }
+
     // ---- JNI（实现见 Android/sync_core_jni/src/lib.rs，全部 catch_unwind）----
+    external fun nativeInFlight(handle: Long, seq: Long): Int
     private external fun nativePlannerNew(descJson: String): Long
     private external fun nativePlannerNext(handle: Long): String
     private external fun nativePlannerReport(handle: Long, reportJson: String): Int
