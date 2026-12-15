@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云梯表格 · 交互验证</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f7fb;color:#1c2b42;font:14px/1.6 system-ui,sans-serif}
+main{max-width:1440px;margin:18px auto;padding:0 clamp(12px,3vw,32px)}
+header,fieldset,footer{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between}
+h1{font-size:23px;font-weight:600;margin:4px 0}
+small,#status{color:#2563eb;letter-spacing:.06em}
+fieldset{padding:14px 0;border:none;margin:0;justify-content:flex-start}
+button,input,select{background:#ffffff;color:inherit;border:1px solid #cdd7e5;border-radius:6px;padding:6px 10px;font:inherit}
+button{cursor:pointer}button:hover,button[aria-pressed=true]{border-color:#2563eb}
+button:disabled{opacity:.5}#cap{width:78px}#run{background:#2563eb;color:#ffffff;font-weight:600}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px;margin:0 0 14px}
+section div{background:#ffffff;padding:8px 12px;border-radius:7px}
+strong{display:block;font:600 20px/1.5 ui-monospace,monospace;color:#1c2b42}
+p,section,footer{color:#53657c}p{margin:8px 0}footer{padding:10px 0}
+.motion{font-size:12px;color:#53657c;font-variant-numeric:tabular-nums}
+#sheet{height:clamp(260px,52vh,580px);overflow:auto;overscroll-behavior:contain;scrollbar-color:#a6b6cc #eef2f7;border:1px solid #cdd7e5}
+#sheet:focus-within{border-color:var(--focus,#2563eb)}
+#stage{position:sticky;top:0;left:0;overflow:hidden;user-select:none;touch-action:pan-x pan-y;cursor:default}
+#stage.selecting #table{cursor:var(--selecting,default)}
+#stage.pan #table{cursor:var(--pan,grab)}#stage.dragging #table{cursor:var(--panning,grabbing)}
+#stage:is(.pan,.dragging,.selecting) #clearField{pointer-events:none}
+#formPanel{cursor:default}
+#stage.pan{touch-action:none}
+canvas{display:block;width:100%;height:100%}
+.content{position:absolute;top:0;left:0;pointer-events:none;will-change:transform}
+#table{position:relative}
+#stage{background:#fff}
+#editor{position:absolute;left:0;top:0;opacity:0;pointer-events:none;padding:0 4px;border:0 solid transparent;border-radius:0;outline:none;background:#fff}
+#editor::placeholder{color:#9aa6b8}
+#editorUnit{position:absolute;pointer-events:none;white-space:nowrap;line-height:1;color:#64748b}
+#editor.active{opacity:1;pointer-events:auto;user-select:text;cursor:text}
+#range{color:#2563eb}#notice{color:#455d7a}
+#formPanel{position:absolute;z-index:4;box-shadow:0 3px 12px #0c21352b,0 1px 4px #0c213521;outline:1px solid #dfe5ef;border-radius:5px;touch-action:none;overscroll-behavior:contain}
+#clearField{position:absolute;top:0;left:0;width:22px;height:22px;padding:0;border:0;background:none;color:#8792a4;z-index:3;line-height:0}
+#clearField:hover{color:#66748b}
+#clearField svg{pointer-events:none}
+#validate{background:#2563eb;color:#ffffff}
+#validationOptions{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:13px;color:#475569}
+#validationOptions label{display:flex;align-items:center;gap:5px}
+#validationOptions input{margin:0;accent-color:#2563eb}
+#errorColor{padding:2px;width:32px;height:25px;cursor:pointer}
+#formatBar{justify-content:flex-start;background:white;gap:12px;padding:9px 12px}
+#formatTarget{font-weight:600;color:#334155}
+#cellDetail{position:fixed;z-index:30;padding:10px 13px;border-radius:7px;box-shadow:0 4px 16px #0f172a33;color:white;background:#263448;line-height:1.6;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+#formatBar input{width:74px}
+#sortStatus{color:#2563eb}
+[hidden]{display:none!important}
+#frame{display:grid;grid-template-columns:minmax(0,1fr);overflow:hidden}
+#frame[data-side=left]{grid-template-columns:var(--bar) minmax(0,1fr)}
+#frame[data-side=right]{grid-template-columns:minmax(0,1fr) var(--bar)}
+#frame:is([data-side=top],[data-side=bottom]) #totals{height:var(--bar)}
+#frame:is([data-side=left],[data-side=right]) #totals{height:0;min-height:100%}
+#frame:is([data-side=right],[data-side=bottom]) #totals{order:2}
+#totals{min-width:0;background:#edf4ff}
+#sheet{min-width:0}
+#context{position:fixed;z-index:30;background:#fff;border:1px solid #e0e5ec;border-radius:8px;box-shadow:0 4px 16px #0c213522;padding:4px}
+#context button{display:block;width:100%;text-align:left;border:0;padding:6px 22px}
+#context button:hover{background:#e8f1ff}
+yl-child{display:block;position:absolute;overflow:hidden;background:white;z-index:1}
+nav,#extraTools,#examples{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+nav button:disabled{opacity:1;background:#1e40af;border-color:#1e40af;color:white;cursor:default}
+#status{font-size:12px;letter-spacing:0}
+#examples{padding:10px 12px;background:#ebf3ff;border-radius:8px}
+#examples button{padding:4px 9px;color:#194c9b;border-color:#c4d9fb}
+#guide{color:#344e71;font-size:13px;flex:1 1 250px}
+details{background:white;border:1px solid #dfe6f1;border-radius:8px;margin:10px 0;padding:0 12px}
+details[open]{padding-bottom:10px}
+summary{cursor:pointer;padding:8px 0;font-weight:600;color:#314868}
+#controls{gap:7px;padding:10px 0}
+#controls :is(button,select),#extraTools :is(button,select){padding:5px 9px}
+#renderLog{display:block;min-height:0;margin:6px 0;letter-spacing:0}
+#frame{border-radius:6px;background:#fff}
+#sheet{height:clamp(280px,55vh,780px)}
+@media(max-width:700px){
+  main{margin:10px auto;padding:0 8px}
+  header{gap:6px}
+  h1{font-size:19px}
+  body{font-size:13px}
+  nav button{padding:5px 7px}
+  #controls,#extraTools,#examples{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap}
+  #examples{flex-wrap:wrap;white-space:normal}
+  #guide{flex-basis:100%}
+  #validationOptions{flex-wrap:nowrap}
+  #sheet{height:56dvh}
+}
+</style>
+
+<main>
+<header><div><small>YL TABLE · SYS CORE</small><h1 id="pageName">云梯表格</h1></div>
+<nav id="scenes"><button id="scene-scroll">百万格滚动</button><button id="scene-form">表单录入</button><button id="scene-layout">布局与子表</button></nav>
+<span id="status">正在初始化…</span></header>
+<details id="settings">
+<summary>渲染设置与性能指标</summary>
+<fieldset>
+<label>后端 <select id="backend"><option value="auto">自动选择</option><option value="cpu">软件绘制</option></select></label>
+<label>平台 <select id="platform"><option value="desktop">桌面</option><option value="mobile">移动</option></select></label>
+<label>字体 <select id="family"></select></label>
+<label>呈现 <select id="present"><option value="bitmap">位图传输</option><option value="direct">画布直绘</option></select></label>
+<label id="smoothLabel">滚动条过渡 <select id="smooth"><option value="0">关闭</option><option value="64">64 ms</option><option value="96" selected>96 ms</option><option value="144">144 ms</option></select></label>
+<label>上限 <input id="cap" type="number" min="0" max="10000" value="0"> FPS</label>
+</fieldset>
+<section>
+<div>生效上限<strong id="limit">—</strong></div><div>呈现 FPS<strong id="fps">0</strong></div>
+<div>上次绘制格数<strong id="cells">—</strong></div><div>内容帧数<strong id="draws">0</strong></div>
+<div>补图耗时<strong id="cost">—</strong></div><div>空闲保帧次数<strong id="idle">0</strong></div>
+<div>丢弃与合并<strong id="dropped">0</strong></div>
+</section>
+<small>分区最大耗时与呈现等待 · 数据与网格 / 排版与提交 / 导出图像 / 平均等帧（ms）　<span id="timing">—</span>　直接续派 <span id="resumed">0</span> 次</small>
+<div class="motion">每秒采样 / 位置变化 / 缓存未覆盖　<span id="motion">—</span>　回拖复用 <span id="reuse">0</span> 次　滚动条跳转 <span id="seeks">0</span> 次</div>
+
+<p>修改平台、字体、后端、呈现方式或切换示例会重新加载页面，未保存的编辑将丢失。</p>
+</details>
+<div id="examples" hidden>
+<button id="try-number" hidden>数量与单位</button><button id="try-date" hidden>日期与时间</button>
+<button id="try-group" hidden>分组搜索</button><button id="try-tags" hidden>多选标签</button>
+<button id="try-wrap" hidden>长文字</button><button id="try-child" hidden>格内子表</button>
+<button id="try-far" hidden>跳至第 9500 行</button>
+<span id="guide"></span></div>
+<fieldset id="controls" disabled>
+<button id="step">更新一格</button><button id="run">连续更新</button>
+<button id="pan" aria-pressed="false">拖动平移</button><button id="edit">编辑</button>
+<button id="undo">撤销</button><button id="redo">重做</button>
+<span id="zoomTools"><button id="zoomOut">−</button> <button id="zoomValue">100%</button> <button id="zoomIn">＋</button></span>
+<select id="totalSide"><option value="none">关闭合计</option><option value="top">顶部合计</option><option value="bottom">底部合计</option><option value="left">左侧合计</option><option value="right">右侧合计</option></select>
+<button id="copy">复制</button><button id="paste">粘贴</button><button id="home">回到原点</button>
+<select id="summarySource" hidden aria-label="合计来源"><option value="internal">表内合计</option><option value="external">外部合计示例</option></select>
+<button id="toggleRow" hidden>切换行编辑</button><button id="resetRow" hidden>还原当前行</button>
+<button id="validate" hidden>校验全表</button>
+<span id="validationOptions" hidden>
+<label><input type="checkbox" id="autoJump" checked>自动定位</label>
+<label><input type="checkbox" id="continuous" checked>连续校验</label>
+<label>错误颜色<input type="color" id="errorColor" value="#dc2626"></label>
+</span><small id="fieldInfo"></small>
+</fieldset>
+<div id="extraTools"><span id="childTools" hidden><button id="files">收起行下子表</button> <button id="summary">隐藏格内子表</button></span>
+<label id="backgroundTools" hidden>表背景 <select id="backgroundMode"><option value="gradient">渐变</option><option value="solid">纯色</option><option value="image">图片</option><option value="default">默认斑马纹</option></select></label>
+<span id="sortTools" hidden><button id="sortAsc">升序 ↑</button> <button id="sortDesc">降序 ↓</button> <span id="sortStatus" role="status"></span></span>
+</div>
+<details id="formatOptions">
+<summary>单元格排版与详情气泡</summary>
+<fieldset id="formatBar" disabled>
+<span id="formatTarget"></span>
+<label>应用到 <select id="styleScope"><option value="cell">当前单元格</option><option value="column">当前列</option><option value="table">全表</option></select></label>
+<label>水平 <select id="horizontal"><option value="left">左对齐</option><option value="center">居中</option><option value="right">右对齐</option></select></label>
+<label>垂直 <select id="vertical"><option value="top">顶部</option><option value="middle">居中</option><option value="bottom">底部</option></select></label>
+<label>长文字 <select id="lineMode"><option value="ellipsis">单行省略…</option><option value="wrap">自动换行</option></select></label>
+<button id="clearFormat">恢复继承</button>
+<label>详情最大宽度 <input id="detailWidth" type="number" min="1" step="10"></label>
+<label>最大高度 <input id="detailHeight" type="number" min="1" step="10"></label>
+</fieldset>
+</details>
+<small id="renderLog" role="status"></small>
+<div id="cellDetail" role="tooltip" hidden></div>
+<div id="context" hidden></div>
+<div id="frame"><canvas id="totals" hidden></canvas>
+<div id="sheet" tabindex="-1">
+<div id="extent"><div id="stage">
+<canvas id="table" aria-label="表格视口"></canvas>
+<button id="clearField" type="button" hidden tabindex="-1" aria-label="清空输入"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7.6" fill="currentColor"/><path d="M5.25 5.25l5.5 5.5m0-5.5l-5.5 5.5" fill="none" stroke="white" stroke-width="0.95" stroke-linecap="round"/></svg></button>
+<canvas id="formPanel" hidden tabindex="-1" aria-label="单元格选项与日期时间"></canvas>
+<input id="editor" aria-label="单元格文本" autocomplete="off" spellcheck="false" tabindex="0">
+<span id="editorUnit" hidden></span>
+</div></div>
+</div>
+</div>
+<footer><span id="dimensions">10,000 行 × 100 列</span><span id="range"></span><span id="waiting" hidden>显示最近完成的画面，正在追赶目标位置</span><span id="origin"></span><span role="status" id="notice"></span></footer>
+<details><summary>操作指南与测试数据</summary>
+<p id="formHelp" hidden>点击列标题切换排序。第 5 行的任务名称可测试换行和悬停详情。单击数字直接输入，右侧上下箭头每次调整 0.5。选中数字格按 Delete 清空。拖动任一级表头的列边界调宽，父级随子列伸缩，拖动行下边界调行高。单日期点选即提交，范围连续选两天。「更新时间」可切换到时间滚轮，点击数字或上下拖动后确认。分组有 5000 个选项。任务标签可搜索、新建并勾选最多 3 项，点击确定保存。处理方式仅允许列表选择。Esc 取消。第 2 行只读，第 3 行数量禁用，第 50 行数量、第 100 行名称留空。点击「校验全表」，修正数量并提交会继续定位到名称。切换示例会重置编辑。</p>
+<p>右键菜单可追加行列或合并、拆分选区。按 Delete 清空允许修改的格子，Ctrl + Z 撤销，Ctrl + Y 恢复。Ctrl + 滚轮或双指捏合改变缩放比例，点击百分比恢复原尺寸。</p>
+<p>滚轮上下滚动，Shift + 滚轮左右滚动。左键拖动框选，空格 + 左键、中键或开启「拖动平移」后拖动表格。触屏单指滑动，轻触选格。</p>
+<p>进入编辑时光标在原文末尾。编辑中单击定位，双击按标点、符号或空白选段，三击全选。未编辑时直接打字覆盖原值。Enter 确认，Esc 取消，Tab 换列。支持方向键、Shift 扩选、Ctrl / ⌘ + C 和 V。编辑内容仅保存在当前页面，刷新、切换平台、字体或呈现方式后重置。</p>
+<p>上限填 0 恢复平台默认值。停止操作后保留最后一帧，约每秒检查一次，实际重绘降至 0 FPS。呈现 FPS 只统计缓存平移和换图，鼠标停顿或位置未变时读数会降低，补图耗时统计从请求到收到图像的时间，不代表 GPU 独立执行时间。</p>
+</details>
+</main>
+<script type="module">
+import { attachInput } from './scripts/input.js'
+const bindings='./pkg/sys_core.js'
+import * as pipeline from './scripts/pipeline.js'
+import { startDisplay } from './scripts/display.js'
+import { attachForm } from './scripts/form.js'
+import { tableLayout } from './scripts/layout.js'
+import { attachTools,wrapRules } from './scripts/tools.js'
+import { attachDetails } from './scripts/details.js'
+import { createRender,renderSample } from './scripts/render.js'
+import { attachSubtables,subtableSample } from './scripts/subtables.js'
+import { attachActions } from './scripts/actions.js'
+import { createMirrors } from './scripts/mirrors.js'
+import { sceneFor,setupPage,attachExamples } from './scripts/showcase.js'
+const template=document.querySelector('main').cloneNode(true)
+const $=id=>document.getElementById(id)
+const params=new URLSearchParams(location.search)
+const scene=sceneFor(params,document.documentElement.dataset)
+const demoForm=scene!=='scroll'
+const mobile=params.has('platform') ? params.get('platform')==='mobile' :
+  (navigator.userAgentData?.mobile ?? /Android|iPhone|iPad|Mobile/.test(navigator.userAgent))
+function fail(error){
+  $('status').textContent=String(error)
+  $('controls').disabled=true
+}
+try {
+
+  const api=await import(bindings)
+  const response=await fetch('./pkg/sys_core_bg.wasm')
+  if(!response.ok) throw Error('缺少 WASM 文件')
+  // 只编译一次。Worker 使用可结构化克隆的 WebAssembly.Module，拥有单独的线性内存。
+  const module=await WebAssembly.compile(await response.arrayBuffer())
+  await api.default({module_or_path:module})
+  // 外接字库由宿主明确配置。地址栏只允许选择已登记的名称，不把用户输入当作下载地址。
+  const registry=new Map(api.FontLibrary.builtins().map(name=>[name,[]]))
+  for(const [family,urls] of Object.entries(globalThis.ylTableFontLibrary??{})){
+    registry.set(family,[].concat(urls).map(url=>new URL(url,document.baseURI).href))
+  }
+  async function mount(root,options,session,child=false){
+    const $=id=>root.getElementById(id)
+    const abort=new AbortController(),signal=abort.signal
+    session.abort=abort
+    const features=options.features??{}
+    if(features.sort===false)options={...options,sortable:false}
+    const params=new URLSearchParams(location.search)
+    if(session.cpu||options.backend==='cpu')params.set('backend','cpu')
+    const formMode=child||demoForm||!!options.columns
+    const fail=error=>{ $('status').textContent=String(error);$('notice').textContent=String(error);console.error(error) }
+    if(!child)setupPage({$,params,scene,mobile,custom:!!options.columns})
+    for(const name of registry.keys()) $('family').add(new Option(name==='YLTableDemo'?'Noto Sans SC（内置子集）':name,name))
+    const family=registry.has(params.get('font'))?params.get('font'):$('family').value
+    $('family').value=family
+    $('family').onchange=()=>{
+      params.set('font',$('family').value)
+      location.search=params.toString()
+    }
+    const font={family,urls:registry.get(family)}
+    const canvas=$('table'), sheet=$('sheet'), stage=$('stage')
+    // 字体和单元格都在设备物理像素下生成。视口边缘由容器裁剪，不拉伸整张缓存。
+    const dpr=window.devicePixelRatio||1
+    const zoom=session.zoom??(features.zoom===false||options.zoom===false?1:Math.max(.5,Math.min(3,options.zoom?.initial??1)))
+    session.zoom=zoom
+    const scale=zoom*dpr
+    const model=session.model??(formMode?(options.columns?
+      new api.FormTable(JSON.stringify(options.columns),JSON.stringify((options.data??[]).map(row=>options.editable==null?row:{__editable:options.editable,...row}))):api.demo_form()):null)
+    session.model=model
+    const sample=!child&&!options.columns&&formMode&&scene==='layout'
+    if(model&&!options.columns&&options.summary===undefined)options={...options,summary:{side:'bottom',fields:['qty']}}
+    const geometry=await tableLayout(sheet,options.layout,sample)
+    if(signal.aborted)return
+    if(session.layout){geometry.json=session.layout;geometry.variable=true}
+    geometry.scale=scale
+    const rows=model?model.row_count()+1:10000,cols=model?model.column_count():100
+    const w=Math.round((geometry.columnWidth??(model?254:165))*scale),h=Math.round((geometry.rowHeight??40)*scale)
+    session.rows=rows;session.cols=cols
+    const grid=new api.Grid(rows,cols,w,h)
+    grid.set_layout(geometry.json,scale)
+    const state={progress:0,animation:false}
+    let display,cache,resizeTimer,building=false
+    function onResize(){
+      clearTimeout(resizeTimer)
+      resizeTimer=setTimeout(()=>rebuild().catch(fail),160)
+    }
+    let form
+    let actions
+    let render,subtables
+    const update=event=>{
+      rules?.invalidate(event)
+      render?.invalidate(event)
+      subtables?.invalidate(event)
+      cache?.update(event)
+      if(event.type==='layout'){
+        session.layoutRevision=(session.layoutRevision??0)+1
+        actions?.invalidateTotals()
+      }
+      if(['edit','paste'].includes(event.type))actions?.changed()
+    }
+    const rules=wrapRules({grid,model,cols,geometry,state,change:event=>cache?.update(event),
+      callback:options.layout?.cellWrap??(sample?({col,record})=>col===1&&record?.id===5?true:undefined:null),
+      report:message=>{$("notice").textContent=message}})
+    if(model){
+      $('dimensions').textContent=model.row_count()+' 行 × '+cols+' 列'
+      for(const id of ['step','run']) $(id).hidden=true
+      for(const id of ['validate','toggleRow','resetRow','formHelp','validationOptions']) $(id).hidden=false
+      $('formHelp').hidden=!!options.columns
+      model.populate(grid)
+      const validation=options.validation??{}
+      form=attachForm({model,grid,$,signal,features,validation,events:options.events,change:update,wake:()=>display?.wake(true)})
+      $('autoJump').checked=validation.autoJump!==false
+      $('continuous').checked=validation.continuous!==false
+      $('continuous').disabled=!$('autoJump').checked
+      if(/^#[\da-f]{6}$/i.test(validation.color))$('errorColor').value=validation.color
+      $('autoJump').onchange=$('continuous').onchange=$('errorColor').onchange=()=>{
+        $('continuous').disabled=!$('autoJump').checked
+        form.setValidation({autoJump:$('autoJump').checked,continuous:$('continuous').checked,color:$('errorColor').value})
+      }
+    }
+    const log=$('renderLog')
+    const show=(message,append=false)=>{log.textContent=append?log.textContent+'  ›  '+message:message}
+    if(sample&&options.render==null){
+      $('backgroundTools').hidden=false
+      $('backgroundMode').onchange=()=>render.refresh()
+      show('点击第一行编号查看图片事件，点击其他格查看单元格、列和行事件。')
+    }
+    const demoChildren=sample&&options.subtables==null&&options.render==null
+    const specs=features.subtables===false?[]:(options.subtables??(demoChildren?subtableSample(show):[])).map(s=>session.keys?{...s,expanded:session.keys.includes(s.id)}:s)
+    if(specs.length)geometry.pinned=true
+    const config=options.render??(sample?renderSample(show,()=>$('backgroundMode').value):specs.length?{}:null)
+    render=await createRender({parent:options.parent,grid,model,rows,cols,state,config,
+      change:event=>cache?.update(event),report:show,redraw:()=>display?.wake(true)})
+    if(signal.aborted){grid.free();return}
+    if(render&&!child)globalThis.refreshTableRender=()=>{render.refresh();subtables?.refresh()}
+    const motion=mobile||params.get('seek')==='0'?null:new api.ScrollMotion()
+    $('smoothLabel').hidden=!motion
+    const controls=attachInput({$,signal,features,onMediaPaste:options.onMediaPaste,canvas,sheet,stage,grid,rows,cols,w,h,dpr,geometry,canResize:()=>!cache?.job,onResize,motion,
+      state,form,cursors:options.cursors,
+      onSeek:mobile||params.get('seek')==='0'?null:()=>display?.seek(),
+      onChange:update,invalidate:input=>display?.wake(input)})
+    form?.bind(controls)
+    controls.wrap=rules
+    controls.render=render
+    function expanded(keys,change){
+      if(demoChildren)for(const id of ['files','summary']){
+        $(id).textContent=(keys.includes(id)?'收起':'展开')+(id==='files'?'行下子表':'格内子表')
+      }
+      options.onExpandChange?.(keys,change)
+    }
+    const mirrors=specs.length?createMirrors({stage,grid,dpr,scale,options:{...options,sharedImages:config?.images},session,mount,template,signal,show}):null
+    controls.subtables=subtables=attachSubtables({specs,mirrors,model,grid,controls,geometry,render,canvas,dpr,
+      rowKey:options.rowKey,report:show,onExpandChange:expanded})
+    if(subtables&&!child){
+      globalThis.toggleSubtable=subtables.toggle
+      globalThis.expandAllSubtables=subtables.expandAll
+      globalThis.collapseAllSubtables=subtables.collapseAll
+    }
+    if(demoChildren){
+      for(const id of ['files','summary'])$(id).textContent=(subtables.expanded(id)?'收起':'展开')+(id==='files'?'行下子表':'格内子表')
+      $('childTools').hidden=false
+      for(const id of ['files','summary'])$(id).onclick=()=>subtables.toggle(id)
+    }
+    controls.details=attachDetails({$,signal,grid,canvas,sheet,cols,dpr,state,render,options:options.detail})
+    attachTools({$,controls,grid,geometry,model,form,change:update,options,details:controls.details})
+    if(model){
+      controls.identity=r=>r?model.row_json(r-1):''
+      controls.mediaAllowed=(r,c)=>r>0&&model.editable(r-1,c)
+      controls.beforeReset=index=>options.onReset?.({index,rows:JSON.parse(model.data_json())})
+    }
+    controls.publish=update
+    session.fit=columnWidths=>controls.configure({...JSON.parse(geometry.json),columnWidths})
+    session.refresh=()=>render?.refresh()
+    const dispose=()=>{
+      if(signal.aborted)return
+      actions?.save()
+      controls.disposed=true
+      session.keys=subtables?.keys()
+      const layout=JSON.parse(geometry.json)
+      delete layout.expandRows;delete layout.subtables
+      session.layout=JSON.stringify(layout)
+      if(child){
+        session.selection=[...grid.selection()]
+        session.scroll=[sheet.scrollLeft,sheet.scrollTop]
+      }
+      session.refresh=null
+      form?.close(true)
+      abort.abort()
+      clearTimeout(resizeTimer)
+      display?.stop()
+      session.handle=null
+      if(!building)grid.free()
+      motion?.free()
+    }
+    session.stop=dispose
+    function restart({type,zoom:next=zoom,anchor=[0,0],cpu=false}={}){
+      if(signal.aborted)return
+      const ratio=next/zoom
+      session.scroll=[(sheet.scrollLeft+anchor[0])*ratio-anchor[0],(sheet.scrollTop+anchor[1])*ratio-anchor[1]]
+      const saved=type==='undo'||type==='redo'
+      if(!saved)session.selection=[...grid.selection()]
+      const layout=session.layout
+      session.zoom=next
+      session.cpu||=cpu
+      session.type=type
+      if(!model)session.edits=collectEdits()
+      const {selection,scroll}=session
+      dispose()
+      session.selection=selection
+      session.scroll=scroll
+      if(saved)session.layout=layout
+      root.querySelector('main').replaceWith(template.cloneNode(true))
+      mount(root,options,session,child).catch(fail)
+    }
+    function collectEdits(){
+      const edits=[]
+      grid.visit_edits((r,c,text)=>edits.push([r,c,text]))
+      return edits
+    }
+    if(session.edits)for(const [r,c,text] of session.edits)grid.edit(r,c,text)
+    controls.recoverCpu=()=>restart({cpu:true})
+    actions=attachActions({$,api,session,options,model,controls,form,grid,geometry,sheet,canvas,signal,restart,dpr,zoom})
+    if(!child)attachExamples({$,scene,model,controls,session,actions,custom:!!options.columns})
+    controls.project=()=>{actions.project();mirrors?.project()}
+    if(session.selection){
+      const [a,b,y,x]=session.selection
+      grid.select(a,b,false);grid.select(y,x,true)
+      controls.onSelection?.()
+    }
+    if(session.scroll)sheet.scrollTo(...session.scroll)
+    if(session.type){actions.changed(session.type);session.type=null}
+    // 缩放和结构变化会重建网格。复用实例句柄，宿主无需重新绑定业务事件。
+    session.api??={}
+    session.handle=Object.assign(session.api,{undo:actions.undo,redo:actions.redo,execute:actions.execute,model,grid,
+      setSummaryValues:actions.setSummaryValues,
+      validate:features.validation===false?undefined:form?.validate,subtables,
+      setEditable:(index,enabled)=>{
+        if(!model||features.edit===false||controls.commit()===false)return
+        model.set_editable(index,enabled)
+        for(let c=0;c<cols;c++){
+          const control=model.control(index,c)
+          grid.set_control(index+1,c,control)
+          update({type:'edit',row:index+1,col:c,text:model.text(index,c),control})
+        }
+        form.describe()
+        controls.redraw()
+      },
+      child:id=>session.children?.get(id)?.handle,
+      reset:()=>{if(model&&features.reset!==false&&features.edit!==false){
+        if(controls.beforeReset()===false)return
+        controls.cancel()
+        for(let i=0;i<model.row_count();i++)model.reset_row(i)
+        restart({type:'reset'})
+      }}})
+    if(!child)globalThis.ylTable=session.handle
+
+    if(features.edit===false)for(const id of ['edit','toggleRow','resetRow','paste'])$(id).hidden=true
+    if(features.paste===false)$('paste').hidden=true
+    if(features.reset===false)$('resetRow').hidden=true
+    if(features.validation===false){$('validate').hidden=true;$('validationOptions').hidden=true}
+    async function rebuild(){
+      if(signal.aborted)return
+      const width=geometry.pinned?canvas.width:Math.ceil(canvas.width/w)*w
+      const height=geometry.sticky?canvas.height:Math.ceil(canvas.height/h)*h
+      if(building || !width || !height || (cache?.width===width&&cache.height===height)) return
+      building=true
+      display?.stop()
+      display=null
+      // 长表中滑块移动一像素就可能跨过十几行，桌面预留更多行供下一帧复用。
+      cache=new pipeline.FrameCache(api,{width,height,rows,cols,w,h,layout:geometry.json,
+        extent:geometry.variable?grid.extent():null,sticky:geometry.sticky,
+        padX:geometry.pinned?0:2*w,padY:geometry.sticky?0:(motion?10:6)*h})
+      cache.dpr=dpr
+      cache.scale=scale
+      if(model)cache.update({type:'units',json:model.units_json()})
+      grid.visit_edits((row,col,text)=>cache.update({type:'edit',row,col,text,
+        control:grid.control_kind(row,col)}))
+      form?.review.restore()
+      rules?.restore()
+      render?.restore()
+      display=await startDisplay({api,bindings,module,font,pipeline,canvas,grid,controls,
+        mobile,rows,cols,w,h,$,params,fail,state,cache})
+      building=false
+      if(signal.aborted){display.stop();grid.free();return}
+      $('cap').onchange?.()
+      display?.wake()
+      onResize()
+    }
+    await rebuild()
+    if(signal.aborted)return
+    $('controls').disabled=false
+    options.onReady?.(session.handle)
+    $('cap').onchange=()=>{
+      if(!display) return
+      const limit=display.clock.set_max_fps(Math.max(0,Math.min(10000,Math.floor(Number($('cap').value)||0))))
+      $('limit').textContent=limit||'不限'
+      display?.wake(true)
+    }
+    function revealProgress(){
+      controls.select(1,4)
+      if(grid.edited(1,4)!==undefined) $('notice').textContent='进度格已编辑，演示不会覆盖它'
+    }
+    $('step').onclick=()=>{revealProgress();state.progress=api.next_progress(state.progress);display?.wake(true)}
+    $('run').onclick=()=>{
+      state.animation=!state.animation
+      $('run').textContent=state.animation?'停止更新':'连续更新'
+      if(state.animation) revealProgress()
+      display?.wake(true)
+    }
+    $('cap').onchange()
+  }
+  await mount(document,globalThis.ylTableOptions??{},{})
+} catch(error) {fail(error)}
+</script></html>

@@ -4,6 +4,8 @@
 
 ## 模块与边界
 
+[yl_table_core 表格核心](src/yl_table_core/README.md) 默认关闭，按需使用 `--features yl_table_core`。运行 `python src/yl_table_core/demo/build.py` 可单独构建[滚动、表单与子表示例](src/yl_table_core/demo/README.md)，脚本会启用 `yl_table_demo`。
+
 核心算法和上传状态机只在本 crate 维护。`src/lib.rs` 保留旧模块路径的兼容导出，宿主不随目录归类改变调用方式。
 
 - `src/file_core/file_ops.rs`：文件预分配、句柄缓存、定位写、blake3/Merkle 校验、描述计算及稳定 `fc_*` C ABI。
