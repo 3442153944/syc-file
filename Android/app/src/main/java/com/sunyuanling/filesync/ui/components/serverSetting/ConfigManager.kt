@@ -18,6 +18,7 @@ object ConfigManager {
             return File(dir, "config.conf")
         }
 
+    @Synchronized
     fun save() {
         val props = Properties()
         props["server"] = AppConfig.server
@@ -42,15 +43,24 @@ object ConfigManager {
         props["isUserRoot"] = AppConfig.isUserRoot.toString()
         props["routePath"] = AppConfig.routePath.trimEnd('/')
         props["filePageSize"] = AppConfig.filePageSize.toString()
-        configFile.outputStream().use {
-            props.store(it, "FileSync config")
+        val atomic = android.util.AtomicFile(configFile)
+        val stream = atomic.startWrite()
+        try {
+            props.store(stream, "FileSync config")
+            atomic.finishWrite(stream)
+        } catch (e: Exception) {
+            atomic.failWrite(stream)
+            throw e
         }
     }
 
+    @Synchronized
     fun load() {
-        if (!configFile.exists()) return
+        val atomic = android.util.AtomicFile(configFile)
         val props = Properties()
-        configFile.inputStream().use { props.load(it) }
+        try {
+            atomic.openRead().use { props.load(it) }
+        } catch (_: java.io.FileNotFoundException) { return }
 
         AppConfig.server = props["server"] as? String ?: AppConfig.server
         AppConfig.port = props["port"]?.toString()?.toIntOrNull() ?: AppConfig.port

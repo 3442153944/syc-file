@@ -17,7 +17,9 @@ object SyncPowerPolicy {
     suspend fun change(context: Context, enable: Boolean): Boolean = withContext(Dispatchers.IO) {
         val owned = managed(context)
         if (!enable && !owned) return@withContext true
-        if (enable && !owned && exempt(context)) return@withContext false
+        // 用户手动加入过白名单（不是本应用添加的）也算成功：只借用，不接管，
+        // 关闭 Root 模式时不能把用户自己的豁免撤掉。
+        if (enable && exempt(context)) return@withContext true
         if (exempt(context) != enable) {
             val pkg = context.packageName
             if (pkg != "com.sunyuanling.filesync" && pkg != "com.sunyuanling.filesync.meshtest") return@withContext false

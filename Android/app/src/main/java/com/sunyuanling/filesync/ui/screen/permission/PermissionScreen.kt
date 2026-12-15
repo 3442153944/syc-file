@@ -12,9 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sunyuanling.filesync.util.PermissionHelper
-import com.sunyuanling.filesync.util.RootHelper
 import com.sunyuanling.filesync.util.rememberPermissionState
-import kotlinx.coroutines.launch
 
 /**
  * 权限申请页面
@@ -24,67 +22,24 @@ fun PermissionScreen(
     onPermissionsGranted: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
 
     var initialCheck by remember { mutableStateOf<PermissionCheckResult?>(null) }
-    var rootGranted by remember { mutableStateOf(false) }
-
-    // 初始权限检查
-    LaunchedEffect(Unit) {
-        scope.launch {
-            val hasBasicPermissions = PermissionHelper.hasAllPermissions(context)
-            val hasManageStorage = PermissionHelper.hasManageExternalStoragePermission()
-            val isRooted = RootHelper.isDeviceRooted()
-            val hasRootAccess = if (isRooted) {
-                RootHelper.checkRootAccess()
-            } else {
-                true
-            }
-
-            rootGranted = hasRootAccess
-            initialCheck = PermissionCheckResult(
-                hasBasicPermissions = hasBasicPermissions,
-                hasManageStorage = hasManageStorage,
-                isRooted = isRooted,
-                hasRootAccess = hasRootAccess
-            )
-        }
-    }
-
-    initialCheck?.let { check ->
-        PermissionContent(
-            initialCheck = check,
-            rootGranted = rootGranted,
-            onRootGranted = { rootGranted = it },
-            onPermissionsGranted = onPermissionsGranted
+    LaunchedEffect(context) {
+        initialCheck = PermissionCheckResult(
+            PermissionHelper.hasAllPermissions(context),
+            PermissionHelper.hasManageExternalStoragePermission()
         )
     }
-}
-
-@Composable
-private fun PermissionContent(
-    initialCheck: PermissionCheckResult,
-    rootGranted: Boolean,
-    onRootGranted: (Boolean) -> Unit,
-    onPermissionsGranted: () -> Unit
-) {
-    val scope = rememberCoroutineScope()
-
+    val check = initialCheck ?: return
     val permissionState = rememberPermissionState(
-        initialBasicPermissions = initialCheck.hasBasicPermissions,
-        initialManageStorage = initialCheck.hasManageStorage,
-        onAllPermissionsGranted = {
-            if (!initialCheck.isRooted || rootGranted) {
-                onPermissionsGranted()
-            }
-        }
+        initialBasicPermissions = check.hasBasicPermissions,
+        initialManageStorage = check.hasManageStorage
     )
 
     // 自动检查是否所有权限都已授予
-    LaunchedEffect(permissionState.permissionsGranted, permissionState.manageStorageGranted, rootGranted) {
+    LaunchedEffect(permissionState.permissionsGranted, permissionState.manageStorageGranted) {
         if (permissionState.permissionsGranted &&
-            permissionState.manageStorageGranted &&
-            (!initialCheck.isRooted || rootGranted)) {
+            permissionState.manageStorageGranted) {
             onPermissionsGranted()
         }
     }
@@ -137,23 +92,8 @@ private fun PermissionContent(
                 )
             }
 
-            if (initialCheck.isRooted && !rootGranted) {
-                PermissionCard(
-                    title = "Root权限",
-                    description = "访问系统级文件和功能",
-                    isGranted = false,
-                    onRequest = {
-                        scope.launch {
-                            val granted = RootHelper.requestRootAccess()
-                            onRootGranted(granted)
-                        }
-                    }
-                )
-            }
-
             if (permissionState.permissionsGranted &&
-                permissionState.manageStorageGranted &&
-                (!initialCheck.isRooted || rootGranted)) {
+                permissionState.manageStorageGranted) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     "✓ 所有权限已授予，正在进入应用...",
@@ -217,7 +157,5 @@ private fun PermissionCard(
 
 data class PermissionCheckResult(
     val hasBasicPermissions: Boolean,
-    val hasManageStorage: Boolean,
-    val isRooted: Boolean,
-    val hasRootAccess: Boolean
+    val hasManageStorage: Boolean
 )

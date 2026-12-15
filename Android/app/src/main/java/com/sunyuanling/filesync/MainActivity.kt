@@ -47,7 +47,6 @@ import com.sunyuanling.filesync.ui.viewModel.data.DownloadController
 import com.sunyuanling.filesync.util.FileLogger
 import com.sunyuanling.filesync.util.FileLoggerConfig
 import com.sunyuanling.filesync.util.PermissionHelper
-import com.sunyuanling.filesync.util.RootHelper
 import com.sunyuanling.filesync.router.AppNavHost
 import com.sunyuanling.filesync.router.HomeDestination
 import com.sunyuanling.filesync.router.LoginDestination
@@ -144,11 +143,8 @@ fun AppInitializer() {
         scope.launch {
             val hasBasicPermissions = PermissionHelper.hasAllPermissions(context)
             val hasManageStorage = PermissionHelper.hasManageExternalStoragePermission()
-            val isRooted = RootHelper.isDeviceRooted()
-            val hasRootAccess = if (isRooted) RootHelper.checkRootAccess() else true
-
             startDestination = when {
-                !(hasBasicPermissions && hasManageStorage && hasRootAccess) -> PermissionDestination
+                !(hasBasicPermissions && hasManageStorage) -> PermissionDestination
                 !Request.hasToken() -> LoginDestination
                 else -> HomeDestination
             }

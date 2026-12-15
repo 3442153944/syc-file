@@ -7,25 +7,24 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.TrafficStats
 import android.os.Build
 import android.os.IBinder
-import android.net.TrafficStats
-import android.os.SystemClock
 import android.os.PowerManager
-import com.sunyuanling.filesync.network.NodeFailover
-import com.sunyuanling.filesync.sync.SyncMappingStore
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.filesync.data.sync.WebSocketManager
 import com.example.filesync.data.sync.WsState
 import com.sunyuanling.filesync.AppConfig
-import com.sunyuanling.filesync.MainActivity
 import com.sunyuanling.filesync.FileSyncApplication
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import com.sunyuanling.filesync.MainActivity
+import com.sunyuanling.filesync.network.NodeFailover
 import com.sunyuanling.filesync.network.Request
 import com.sunyuanling.filesync.sync.SyncEngine
+import com.sunyuanling.filesync.sync.SyncMappingStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,14 +32,18 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
-/** 用户开启的实时连接。系统限制前台服务时由 SyncRecoveryJob 补同步。 */
+/** 各模式共用同一个可停止的同步前台服务。 */
 class SyncKeepAliveService : Service() {
 
     companion object {
+        private const val TAG = "SyncKeepAlive"
         const val FG_NOTIF_ID = 9002
-        private const val STOP_SESSION = "com.sunyuanling.filesync.STOP_SYNC_SESSION"
         const val CHANNEL_ID = "sync_keepalive"
+        private const val STOP_SESSION = "com.sunyuanling.filesync.STOP_SYNC_SESSION"
+        private const val REFRESH = "com.sunyuanling.filesync.REFRESH_SYNC_SESSION"
         private const val CHECK_INTERVAL_MS = 30_000L
 
         private val active = MutableStateFlow(false)
@@ -50,6 +53,8 @@ class SyncKeepAliveService : Service() {
 
         fun start(context: Context) {
             if (!AppConfig.forceKeepAliveEnabled) return
+            if (RootKeepAlive.paused.value) return
+            if (!RootKeepAlive.sessionActive(context)) RootKeepAlive.setSession(context, true)
             scheduled.value = runCatching { SyncRecoveryJob.schedule(context) }.getOrDefault(false)
             if (active.value) return
             try {
@@ -61,10 +66,25 @@ class SyncKeepAliveService : Service() {
             }
         }
 
-        fun stop(context: Context) {
+        fun stop(context: Context, manual: Boolean = false) {
+            RootKeepAlive.setSession(context, false, manual || RootKeepAlive.paused.value)
             SyncRecoveryJob.cancel(context)
             scheduled.value = false
             context.stopService(Intent(context, SyncKeepAliveService::class.java))
+        }
+
+        fun resume(context: Context) {
+            if (!AppConfig.forceKeepAliveEnabled) return
+            RootKeepAlive.setSession(context, true, paused = false)
+            start(context)
+        }
+
+        /** 保存设置后刷新通知。 */
+        fun refresh(context: Context) {
+            if (!running.value || !RootKeepAlive.sessionActive(context)) return
+            runCatching {
+                context.startService(Intent(context, SyncKeepAliveService::class.java).setAction(REFRESH))
+            }
         }
     }
 
@@ -74,7 +94,6 @@ class SyncKeepAliveService : Service() {
     private val first = sample()
     private var previous = first
     private var last: SyncStatusSnapshot? = null
-
     private fun sample(): TrafficSample {
         val uid = android.os.Process.myUid()
         return TrafficSample(SystemClock.elapsedRealtime(), TrafficStats.getUidTxBytes(uid), TrafficStats.getUidRxBytes(uid))
@@ -84,9 +103,13 @@ class SyncKeepAliveService : Service() {
         val now = sample()
         val node = NodeFailover.status.value.nodes.firstOrNull { it.id == AppConfig.getBaseUrl() && it.reachable }
         val mapping = SyncMappingStore.mappings.value.values.any { it.enabled && it.localPath.isNotBlank() }
-        val status = syncStatus(WebSocketManager.connectionState.value, node?.latency_ms,
+        val status = syncStatus(
+            WebSocketManager.connectionState.value, node?.latency_ms,
             AppConfig.autoSyncEnabled, SyncEngine.running.value, AppConfig.syncOnWifiOnly, SyncEngine.networkAllowed(),
-            mapping, scheduled.value, now.rates(previous), now.totals(first))
+            mapping, scheduled.value, now.rates(previous), now.totals(first), BackgroundMode.read(this).let { mode ->
+                mode.notice(mode == BackgroundMode.ROOT && SyncPowerPolicy.exempt(this))
+            }
+        )
         previous = now
         return status
     }
@@ -94,36 +117,37 @@ class SyncKeepAliveService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        try {
-            ServiceCompat.startForeground(this, FG_NOTIF_ID, buildNotification(snapshot()), type)
-        } catch (_: IllegalStateException) {
+        if (!AppConfig.forceKeepAliveEnabled || !RootKeepAlive.sessionActive(this)) {
             stopSelf()
             return
-        } catch (_: SecurityException) {
+        }
+        scheduled.value = runCatching { SyncRecoveryJob.schedule(this) }.getOrDefault(false)
+        if (!enterForeground(snapshot())) {
             stopSelf()
             return
         }
         active.value = true
 
-        // 只读系统 UID 计数，不发测速请求。锁屏时降低刷新频率，相同内容不重复发送。
+        // 状态 / 通知：内容变化才刷新；通知被系统或用户划掉时用 startForeground 恢复。
         val power = getSystemService(PowerManager::class.java)
         scope.launch(Dispatchers.Main.immediate) {
             while (isActive) {
                 delay(if (power.isInteractive) 2000L else 15000L)
+                if (!active.value) continue
                 val current = snapshot()
-                if (current != last && active.value) {
-                    getSystemService(NotificationManager::class.java).notify(FG_NOTIF_ID, buildNotification(current))
-                    last = current
+                if (current != last || !notificationVisible()) {
+                    if (enterForeground(current)) last = current
                 }
             }
         }
 
-        // 守护循环：掉线且有 token 就重连
+        // 登录状态失效后结束会话。
         scope.launch {
             while (isActive) {
                 if (!AppConfig.forceKeepAliveEnabled || !Request.hasToken()) {
+                    RootKeepAlive.setSession(applicationContext, false)
+                    SyncRecoveryJob.cancel(applicationContext)
+                    scheduled.value = false
                     stopSelf()
                     return@launch
                 }
@@ -142,24 +166,41 @@ class SyncKeepAliveService : Service() {
                 SyncEngine.start(applicationContext)
             }
         }
+
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == STOP_SESSION) {
-            // 只停止本次后台连接，保留用户偏好；下次打开应用时重新启用。
-            active.value = false
-            scheduled.value = false
-            SyncRecoveryJob.cancel(this)
-            stopForeground(STOP_FOREGROUND_REMOVE)
+        when (intent?.action) {
+            STOP_SESSION -> {
+                // 显式关闭：暂停服务和补同步，直到用户恢复。
+                RootKeepAlive.setSession(this, false, paused = true)
+                active.value = false
+                scheduled.value = false
+                SyncRecoveryJob.cancel(this)
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            REFRESH -> {
+                if (!active.value || !AppConfig.forceKeepAliveEnabled ||
+                    !RootKeepAlive.sessionActive(this)
+                ) {
+                    return START_STICKY
+                }
+                if (!enterForeground(snapshot())) Log.w(TAG, "foreground refresh failed")
+                return START_STICKY
+            }
+        }
+        if (!AppConfig.forceKeepAliveEnabled || !RootKeepAlive.sessionActive(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (active.value && AppConfig.forceKeepAliveEnabled) return START_STICKY
-        stopSelf()
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "foreground service timeout: type=$fgsType")
+        // 超时不等于用户暂停，保留系统补同步。
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -175,6 +216,32 @@ class SyncKeepAliveService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun enterForeground(status: SyncStatusSnapshot): Boolean {
+        val notification = buildNotification(status)
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
+        return try {
+            ServiceCompat.startForeground(this, FG_NOTIF_ID, notification, type)
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "startForeground failed: ${e.message}")
+            false
+        }
+    }
+
+    /** 通知被划走/被系统隐藏时返回 false；通知权限关闭时不再徒劳重发。 */
+    private fun notificationVisible(): Boolean {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (!nm.areNotificationsEnabled()) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = nm.getNotificationChannel(CHANNEL_ID)
+            if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) return true
+        }
+        return runCatching {
+            nm.activeNotifications.any { it.id == FG_NOTIF_ID }
+        }.getOrDefault(true)
+    }
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -208,11 +275,12 @@ class SyncKeepAliveService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
+            .setAutoCancel(false)
             .setSilent(true)
             .setContentIntent(open(null, 900))
             .addAction(0, "传输列表", open(MainActivity.OPEN_TRANSFERS, 901))
             .addAction(0, "同步设置", open(MainActivity.OPEN_SYNC_SETTINGS, 902))
-            .addAction(0, "停止本次保活", stop)
+            .addAction(0, "暂停后台运行", stop)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
     }

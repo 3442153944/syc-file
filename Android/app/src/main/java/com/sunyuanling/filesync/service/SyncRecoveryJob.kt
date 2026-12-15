@@ -17,7 +17,7 @@ class SyncRecoveryJob : JobService() {
         const val ID = 9132
         fun schedule(context: Context): Boolean {
             val scheduler = context.getSystemService(JobScheduler::class.java)
-            if (!AppConfig.autoSyncEnabled || !AppConfig.forceKeepAliveEnabled) {
+            if (RootKeepAlive.paused.value || !AppConfig.autoSyncEnabled || !AppConfig.forceKeepAliveEnabled) {
                 scheduler.cancel(ID)
                 return false
             }
@@ -36,11 +36,11 @@ class SyncRecoveryJob : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var work: Job? = null
     override fun onStartJob(params: JobParameters): Boolean {
-        if (SyncKeepAliveService.running.value || !AppConfig.autoSyncEnabled || !AppConfig.forceKeepAliveEnabled) return false
+        if (RootKeepAlive.paused.value || SyncKeepAliveService.running.value || !AppConfig.autoSyncEnabled || !AppConfig.forceKeepAliveEnabled) return false
         work = scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    if (Request.hasToken()) SyncEngine.scheduledCatchUp(applicationContext)
+                    if (Request.hasToken() && !RootKeepAlive.paused.value) SyncEngine.scheduledCatchUp(applicationContext)
                 }
                 jobFinished(params, false)
             } catch (e: CancellationException) {
@@ -54,7 +54,7 @@ class SyncRecoveryJob : JobService() {
 
     override fun onStopJob(params: JobParameters): Boolean {
         work?.cancel()
-        return AppConfig.autoSyncEnabled && AppConfig.forceKeepAliveEnabled
+        return !RootKeepAlive.paused.value && AppConfig.autoSyncEnabled && AppConfig.forceKeepAliveEnabled
     }
 
     override fun onDestroy() {

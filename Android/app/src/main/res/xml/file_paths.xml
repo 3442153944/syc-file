@@ -9,4 +9,5 @@
     <cache-path name="external_open" path="external_open/" />
     <!-- 同步目录、下载目录都在外部存储下；FileProvider 不可导出，只有应用主动交出的 URI 才会被授权读取 -->
     <external-path name="external_storage" path="." />
+    <cache-path name="settings_module" path="settings_module/" />
 </paths>

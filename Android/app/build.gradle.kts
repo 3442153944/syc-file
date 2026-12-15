@@ -78,6 +78,7 @@ android {
         }
     }
     testBuildType = if (providers.gradleProperty("meshTest").orNull == "true") "meshTest" else "debug"
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/fileSyncSettings").get().asFile)
     sourceSets.getByName("meshTest").res.srcDir("src/debug/res")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -208,3 +209,12 @@ val buildRustJni = tasks.register<Exec>("buildRustJni") {
     onlyIf { System.getProperty("os.name").startsWith("Windows") }
 }
 tasks.named("preBuild").configure { dependsOn(buildRustJni) }
+
+val packageFileSyncSettings = tasks.register<Zip>("packageFileSyncSettings") {
+    from(rootProject.file("ksu-module")) { include("module.prop", "action.sh") }
+    archiveFileName.set("FileSync-Settings.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("generated/fileSyncSettings"))
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+tasks.named("preBuild").configure { dependsOn(packageFileSyncSettings) }

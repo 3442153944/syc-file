@@ -68,7 +68,7 @@ object AppConfig {
     /**
      * 持久化续传总开关（默认关）。
      * 开启后：未完成下载任务持久化到本地，app 被结束/重启后自动恢复续传
-     * （基于 PRDownloader 的 resume DB）。仅 Root 模式下在设置页可见。
+     * （基于 PRDownloader 的 resume DB）。
      * 这也是后续"定时同步/文件夹实时同步"引擎的地基。
      */
     var persistentDownloadEnabled = false
@@ -77,9 +77,10 @@ object AppConfig {
      * 强制保活（默认关）。
      * 开启后：启动前台保活服务（SyncKeepAliveService，dataSync 类型常驻通知），
      * 持有 WebSocket 连接并在断线后持续重连，app 退到后台也保持在线可接收同步任务。
-     * - 非 root：依赖前台服务 + 用户把 app 加入电池优化白名单；被系统强杀后由
-     *   START_STICKY 尽力拉起（厂商 ROM 不保证）。
-     * - Root 模式由用户显式开启对本应用的电池优化豁免。
+     * 具体模式见 BackgroundMode：
+     * - STANDARD：前台服务 + 定时补同步，依赖系统 START_STICKY（厂商 ROM 不保证）；
+     * - ROOT：标准服务 + 本应用电池优化豁免（需要 Root 执行 cmd deviceidle）；
+     * - EXTERNAL：同标准模式，KernelSU 仅提供手动设置入口。
      */
     var forceKeepAliveEnabled = false
 
