@@ -1,16 +1,15 @@
-//! 发布安装包时先以当前会话复核管理员权限，再验签、上传；用户确认后才写入发布记录。
+//! 发布安装包时先以当前会话复核管理员权限，再上传；用户确认后才写入发布记录。
 use crate::{AppWindow, Context, PanelsBridge, ReleaseBridge, library::host, nodes};
-use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use slint::ComponentHandle;
 use std::{
     cell::RefCell,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use sys_core::{
-    client_core::{api::{client::ApiClient, routes}, update::{verify_publish, version_code}},
+    client_core::{api::{client::ApiClient, routes}, update::{file_hash, version_code}},
     upload::{self, protocol::UploadCompleteData},
 };
 
@@ -21,7 +20,6 @@ struct Package {
     arch: &'static str,
     bundle: &'static str,
     version: String,
-    signature: String,
 }
 
 #[derive(Default)]
@@ -60,7 +58,6 @@ pub(super) fn leave(ui: &AppWindow) {
     r.set_editing(false);
     r.set_busy(false);
     r.set_uploaded(false);
-    r.set_signed(false);
     r.set_package_name("".into());
     r.set_target("".into());
     r.set_version("".into());
@@ -111,45 +108,18 @@ fn parse(path: PathBuf, platform: &str) -> Result<Package, String> {
         (bundle, arch, version)
     };
     Ok(Package {
-        path, platform: platform.into(), bundle, arch, version: version.into(), signature: String::new(),
+        path, platform: platform.into(), bundle, arch, version: version.into(),
     })
 }
 
-async fn signature(path: &Path) -> Result<String, String> {
-    if path.extension().and_then(|ext| ext.to_str()) != Some("sig") {
-        return Err("请选择配套的 .sig 文件".into());
-    }
-    let meta = tokio::fs::metadata(path).await.map_err(|_| "签名文件不可用")?;
-    if !meta.is_file() || meta.len() > 16384 { return Err("签名文件格式或长度无效".into()); }
-    let raw = tokio::fs::read_to_string(path).await.map_err(|_| "无法读取签名文件")?;
-    let encoded = if raw.trim().starts_with("untrusted comment:") {
-        STANDARD.encode(raw.as_bytes())
-    } else {
-        raw.trim().to_owned()
-    };
-    if encoded.is_empty() || encoded.len() > 16384 { return Err("签名长度无效".into()); }
-    Ok(encoded)
-}
-
-async fn pick(platform: &str, previous: Option<Package>) -> Result<Option<Package>, String> {
+async fn pick(platform: &str) -> Result<Option<Package>, String> {
     let dialog = rfd::AsyncFileDialog::new();
-    if let Some(mut package) = previous {
-        let dialog = dialog.set_directory(package.path.parent().ok_or("安装包路径无效")?);
-        let Some(file) = dialog.add_filter("更新签名", &["sig"]).pick_file().await else { return Ok(None) };
-        package.signature = signature(file.path()).await?;
-        return Ok(Some(package));
-    }
     let extension = match platform {
         "android" => "apk", "windows" => "exe", "linux" => "deb",
         _ => return Err("未知发布平台".into()),
     };
     let Some(file) = dialog.add_filter("安装包", &[extension]).pick_file().await else { return Ok(None) };
-    let mut package = parse(file.path().to_owned(), platform)?;
-    if platform != "android" {
-        let mut sidecar = package.path.as_os_str().to_os_string();
-        sidecar.push(".sig");
-        package.signature = signature(Path::new(&sidecar)).await.unwrap_or_default();
-    }
+    let package = parse(file.path().to_owned(), platform)?;
     Ok(Some(package))
 }
 
@@ -166,16 +136,9 @@ async fn upload_package(
 ) -> Result<UploadCompleteData, String> {
     let api = ctx.transfer_client(generation)?;
     admin(&api, &package.platform).await?;
-    let expected = if package.platform == "android" {
-        None
-    } else {
-        let selected = package.clone();
-        Some(tokio::task::spawn_blocking(move || {
-            let key = option_env!("FILESYNC_UPDATE_PUBLIC_KEY").ok_or("当前构建未内置更新公钥")?;
-            verify_publish(&selected.path, key, &selected.signature, &selected.platform,
-                selected.arch, selected.bundle, &selected.version)
-        }).await.map_err(|_| "验签任务中断")??)
-    };
+    let selected = package.clone();
+    let expected = tokio::task::spawn_blocking(move || file_hash(&selected.path))
+        .await.map_err(|_| "文件校验任务中断")??;
     if ctx.generation() != generation { return Err("登录已变化".into()); }
     let settings = host::settings(api.server_url(), nodes::relays(api.server_url()), Default::default());
     let host = host::DesktopHost { client: api, planner: Default::default() };
@@ -186,10 +149,8 @@ async fn upload_package(
     if receipt.file_size <= 0 || receipt.storage_path.is_empty() || receipt.file_hash.is_empty() {
         return Err("服务器没有返回完整的安装包信息".into());
     }
-    if let Some((size, hash)) = expected {
-        if receipt.file_size as u64 != size || !receipt.file_hash.eq_ignore_ascii_case(&hash) {
-            return Err("服务端文件与已验签安装包不一致，请重新选择".into());
-        }
+    if receipt.file_size as u64 != expected.0 || !receipt.file_hash.eq_ignore_ascii_case(&expected.1) {
+        return Err("服务端文件与本地安装包不一致，请重新选择".into());
     }
     Ok(receipt)
 }
@@ -204,12 +165,12 @@ fn payload(r: &ReleaseBridge<'_>, platform: &str) -> Result<Value, String> {
         let p = s.package.as_ref().ok_or("请先选择安装包")?;
         let f = s.receipt.as_ref().ok_or("请先上传安装包")?;
         if p.platform != platform || (platform != "android"
-            && (p.version != version || version_code(&version) != Some(code as u64) || p.signature.is_empty()))
+            && (p.version != version || version_code(&version) != Some(code as u64)))
         {
             return Err("安装包与待发布目标不一致".into());
         }
         Ok(json!({
-            "platform": platform, "arch": p.arch, "bundle_type": p.bundle, "signature": p.signature,
+            "platform": platform, "arch": p.arch, "bundle_type": p.bundle,
             "version_code": code, "version_name": version, "min_version_code": minimum,
             "mandatory": r.get_mandatory(), "notes": r.get_notes().trim(), "enabled": true,
             "file_path": f.storage_path, "file_size": f.file_size, "file_hash": f.file_hash, "file_name": f.file_name,
@@ -233,7 +194,6 @@ fn finish(ui: &AppWindow, ctx: &Context, result: Result<Outcome, String>) {
         Ok(Outcome::Selection(Some(p))) => {
             let name = p.path.file_name().unwrap_or_default().to_string_lossy();
             r.set_package_name(name.as_ref().into());
-            r.set_signed(!p.signature.is_empty());
             r.set_target(if p.platform == "android" {
                 "Android APK".into()
             } else {
@@ -290,7 +250,6 @@ fn action(ui: &AppWindow, ctx: &Context, cmd: &str) -> Result<(), String> {
     let mut body = None;
     match cmd {
         "package" if !r.get_uploaded() => package = None,
-        "signature" if !r.get_uploaded() && package.is_some() && platform != "android" => {}
         "upload" if !r.get_uploaded() && !destination.is_empty()
             && package.as_ref().is_some_and(|p| p.platform == platform) => {}
         "review" => {
@@ -347,7 +306,7 @@ fn action(ui: &AppWindow, ctx: &Context, cmd: &str) -> Result<(), String> {
                 upload_package(session.clone(), generation, package.ok_or("安装包失效")?, destination, progress)
                     .await.map(Outcome::Uploaded)
             } else {
-                pick(&platform, package).await.map(Outcome::Selection)
+                pick(&platform).await.map(Outcome::Selection)
             }
         }.await;
         let _ = weak.upgrade_in_event_loop(move |ui| {

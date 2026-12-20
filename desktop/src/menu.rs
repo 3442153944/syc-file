@@ -174,8 +174,58 @@ impl Menu {
     }
 }
 
+// F5 与设置中的刷新复用当前页面的查询，不能重新调用 navigate 清空目录和筛选。
+fn refresh_current(ui: &AppWindow, ctx: &Context) {
+    use crate::{LibraryBridge, PanelsBridge, ProfileBridge, ReleaseBridge, SpacesBridge, SystemBridge};
+    let page = ui.get_page();
+    if page != "PersonalCenter" && ui.get_avatar().size().width == 0 && ctx.avatar_path().is_some() {
+        crate::avatar::load(ui, ctx);
+    }
+    if ui.get_library() {
+        let files = ui.global::<LibraryBridge>();
+        let spaces = ui.global::<SpacesBridge>();
+        let upload = files.get_mode() == "upload-space";
+        if files.get_busy() || !files.get_prompt().is_empty()
+            || (upload && (spaces.get_busy() || !spaces.get_prompt().is_empty())) {
+            return;
+        }
+        files.invoke_action("refresh".into());
+        if upload && spaces.get_level() >= 2 {
+            spaces.invoke_request(spaces.get_pools(), false);
+        }
+        return;
+    }
+    match page.as_str() {
+        "" => return,
+        "Dashboard" => { dashboard::refresh(ui, ctx); return; }
+        "PersonalCenter" => { ui.global::<ProfileBridge>().invoke_action("refresh".into()); return; }
+        _ => {}
+    }
+    let panel = ui.global::<PanelsBridge>();
+    let release = ui.global::<ReleaseBridge>();
+    if panel.get_busy() || !panel.get_confirm().is_empty() || !panel.get_editor().is_empty()
+        || !panel.get_draft().is_empty() || release.get_editing() || release.get_busy() {
+        return;
+    }
+    if page == "System" {
+        let system = ui.global::<SystemBridge>();
+        system.invoke_sample();
+        if panel.get_current() == "Processes" {
+            // 历史快照不能被 F5 静默替换成实时数据。
+            if !system.get_snapshot().is_empty() { return; }
+            panels::system::processes(ui, ctx, &system.get_process_name());
+        }
+    }
+    panel.invoke_run("刷新".into());
+}
+
 pub fn install(ui: &AppWindow, ctx: Context) {
     use slint::Model;
+    let weak = ui.as_weak();
+    let refresh = ctx.clone();
+    ui.on_refresh_page(move || {
+        if let Some(ui) = weak.upgrade() { refresh_current(&ui, &refresh); }
+    });
     let weak = ui.as_weak();
     let app = ctx.clone();
     ui.on_navigate(move |name| {

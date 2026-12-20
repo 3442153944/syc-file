@@ -5,13 +5,12 @@ import { ToolRow } from "@ui/components/page-layout.slint";
 import { CheckBox, LineEdit } from "std-widgets.slint";
 import { PanelsBridge as B } from "@ui/panels/bridge.slint";
 
-// 文件路径、签名内容和上传凭据由 Rust 持有，界面只显示文件名和构建目标。
+// 文件路径和上传凭据由 Rust 持有，界面只显示文件名和构建目标。
 export global ReleaseBridge {
     in-out property <bool> admin;
     in-out property <bool> editing;
     in-out property <bool> busy;
     in-out property <bool> uploaded;
-    in-out property <bool> signed;
     in-out property <string> package-name;
     in-out property <string> target;
     in-out property <string> destination: "D:/更新包";
@@ -43,15 +42,9 @@ export component ReleaseForm inherits VerticalLayout {
             enabled: root.unlocked && !ReleaseBridge.uploaded;
             clicked => { ReleaseBridge.action("package"); }
         }
-        if !root.android : YlButton {
-            text: ReleaseBridge.signed ? "更换签名" : "选择签名";
-            enabled: root.unlocked && ReleaseBridge.package-name != "" && !ReleaseBridge.uploaded;
-            clicked => { ReleaseBridge.action("signature"); }
-        }
     }
     if ReleaseBridge.package-name != "" : Text {
-        text: ReleaseBridge.package-name + "  ·  " + ReleaseBridge.target
-                + (root.android ? "" : ReleaseBridge.signed ? "  ·  已选签名" : "  ·  缺少签名");
+        text: ReleaseBridge.package-name + "  ·  " + ReleaseBridge.target;
         color: Theme.text; wrap: char-wrap;
     }
     ToolRow {
@@ -74,8 +67,7 @@ export component ReleaseForm inherits VerticalLayout {
         YlButton {
             variant: YlButtonStyle.primary;
             text: ReleaseBridge.uploaded ? "发布版本" : "上传安装包";
-            enabled: root.unlocked && !B.busy && ReleaseBridge.package-name != ""
-                && (root.android || ReleaseBridge.signed);
+            enabled: root.unlocked && !B.busy && ReleaseBridge.package-name != "";
             clicked => { ReleaseBridge.action(ReleaseBridge.uploaded ? "review" : "upload"); }
         }
         YlButton {

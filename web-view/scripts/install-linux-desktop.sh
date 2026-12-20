@@ -3,7 +3,7 @@
 # 用法：bash scripts/install-linux-desktop.sh [--pin] [--desktop] [--no-build] [--uninstall]
 # --pin 固定到 GNOME Dock；--desktop 建立桌面快捷方式。
 # --no-build 安装最近构建的本机架构原生 DEB。--uninstall 卸载原生桌面端。
-# 本地安装不使用签名私钥；正式发布请使用 desktop/scripts/build-update.py。
+# 本地安装与正式发布共用 desktop/scripts/build-update.py。
 set -euo pipefail
 
 APP_ID=filesync-native
@@ -57,7 +57,7 @@ fi
 
 # ── 构建 ──────────────────────────────────────────────────────
 if [ "$BUILD" = 1 ]; then
-    python3 "$ROOT/scripts/build-update.py" --unsigned
+    python3 "$ROOT/scripts/build-update.py"
 fi
 
 DEB="$(ls -t "$DEB_DIR"/${APP_ID}_*_"$(dpkg --print-architecture)".deb 2>/dev/null | head -1 || true)"

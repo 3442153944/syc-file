@@ -88,7 +88,22 @@ fn request(p: &ProfileBridge, action: &str) -> Result<Request, String> {
     }
 }
 
-fn finish(ui: &AppWindow, ctx: &Context, generation: u64, revision: u64, result: Result<Outcome, String>) {
+fn has_draft(p: &ProfileBridge) -> bool {
+    if p.get_avatar_dirty() || !p.get_old_password().is_empty() || !p.get_new_password().is_empty()
+        || !p.get_confirmation().is_empty() {
+        return true;
+    }
+    DRAFT.with_borrow(|draft| draft.original.as_ref().is_some_and(|record| {
+        let minutes = record["quick_share_expire_minutes"].as_i64()
+            .filter(|&n| n > 0).map(|n| n.to_string()).unwrap_or_default();
+        p.get_username().as_str() != text(record, "username")
+            || p.get_email().as_str() != text(record, "email")
+            || p.get_phone().as_str() != text(record, "phone")
+            || p.get_minutes().as_str() != minutes.as_str()
+    }))
+}
+
+fn finish(ui: &AppWindow, ctx: &Context, generation: u64, revision: u64, refresh: bool, result: Result<Outcome, String>) {
     if ctx.generation() != generation { return; }
     let active = DRAFT.with_borrow(|draft| draft.revision == revision);
     let saved = matches!(&result, Ok(Outcome::Saved(_)));
@@ -107,7 +122,8 @@ fn finish(ui: &AppWindow, ctx: &Context, generation: u64, revision: u64, result:
             ui.set_username(user.into());
             ui.set_initials(user.chars().take(1).collect::<String>().to_uppercase().into());
         }
-        if changed {
+        // 静态服务修复后 URL 往往没有变化，显式刷新也要允许重试同一路径。
+        if changed || refresh || (!saved && ui.get_avatar().size().width == 0 && ctx.avatar_path().is_some()) {
             if active && saved && p.get_avatar_dirty() {
                 avatar::replace(ui, p.get_avatar());
             } else if ctx.avatar_path().is_none() {
@@ -146,6 +162,11 @@ fn finish(ui: &AppWindow, ctx: &Context, generation: u64, revision: u64, result:
             p.set_status("密码已修改".into());
         }
         Ok(Outcome::Minutes(n)) => {
+            DRAFT.with_borrow_mut(|draft| {
+                if let Some(original) = &mut draft.original {
+                    original["quick_share_expire_minutes"] = n.into();
+                }
+            });
             p.set_minutes(n.to_string().into());
             p.set_status("快传有效期已保存".into());
         }
@@ -170,6 +191,17 @@ pub fn install(ui: &AppWindow, ctx: Context) {
             if action == "leave" { p.set_show_password(false); return; }
         }
         if p.get_busy() || !ui.get_logged_in() || ui.get_page() != "PersonalCenter" { return; }
+        let refresh = action == "refresh";
+        if refresh {
+            if has_draft(&p) {
+                if ui.get_avatar().size().width == 0 && ctx.avatar_path().is_some() {
+                    avatar::load(&ui, &ctx);
+                }
+                p.set_status("有未保存的修改，已保留当前表单".into());
+                return;
+            }
+            action = "load";
+        }
         if action == "devices" && p.get_can_devices() {
             ui.invoke_navigate("LoginDevices".into());
             return;
@@ -195,7 +227,7 @@ pub fn install(ui: &AppWindow, ctx: Context) {
         let weak = weak.clone();
         ctx.handle.spawn(async move {
             let result = api::execute(&client, req).await;
-            let _ = weak.upgrade_in_event_loop(move |ui| finish(&ui, &current, generation, revision, result));
+            let _ = weak.upgrade_in_event_loop(move |ui| finish(&ui, &current, generation, revision, refresh, result));
         });
     });
 }

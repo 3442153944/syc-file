@@ -1,7 +1,6 @@
 fn main() {
     println!("cargo:rerun-if-changed=slint-project.json");
     println!("cargo:rerun-if-env-changed=FILESYNC_DESKTOP_VERSION");
-    println!("cargo:rerun-if-env-changed=FILESYNC_UPDATE_PUBLIC_KEY");
     let version = std::env::var("FILESYNC_DESKTOP_VERSION")
         .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned());
     let parts: Vec<u16> = version.split('.').map(|part| {
@@ -36,6 +35,9 @@ fn main() {
             .set_version_info(tauri_winres::VersionInfo::PRODUCTVERSION, number)
             .set("FileVersion", &version)
             .set("ProductVersion", &version)
+            .set("ProductName", "私有云")
+            .set("FileDescription", "私有云文件同步")
+            .set("OriginalFilename", "filesync-native.exe")
             .set_icon_with_id(ICON, ICON_ID)
             .compile_for(&["filesync-native"])
             .expect("嵌入 Windows 应用图标失败");

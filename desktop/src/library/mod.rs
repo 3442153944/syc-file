@@ -232,6 +232,12 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
     let local = b.get_folder().to_string();
     let remote = b.get_remote().to_string();
     let direction = b.get_direction().to_string();
+    // 刷新会重新绑定表单，保留尚未写入服务器的同步配置。
+    if action == "refresh" && s.q.mode == "sync"
+        && (local != s.grid.local || remote != s.grid.remote || direction != s.grid.direction)
+    {
+        return Err("请先保存同步配置".into());
+    }
     b.set_prompt("".into());
     b.set_editing(matches!(action, "create" | "mkdir"));
     b.set_input("".into());

@@ -70,6 +70,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(mut startup) = shell_menu::start(&runtime)? else { return Ok(()) };
     let logs = diagnostics::storage::start();
     diagnostics::install();
+    #[cfg(windows)]
+    branding::register_app_id();
     if let Err(error) = &logs {
         diagnostics::record("WARN", "日志", format!("{error}，仅使用内存日志"));
     }

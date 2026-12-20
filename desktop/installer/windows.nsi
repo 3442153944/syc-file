@@ -14,6 +14,9 @@ SetCompressor /SOLID lzma
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\FileSyncNative"
 !define WORK "$INSTDIR\.filesync-native-update"
 !include "path.nsh"
+!include "shortcuts.nsh"
+!define SHARE_VERB "Software\Classes\*\shell\FileSyncNativeQuickShare"
+!define SHARE_COMMAND '"$INSTDIR\${APP}" --quick-share "%1"'
 Name "私有云"
 OutFile "${OUTPUT}"
 InstallDir "$PROGRAMFILES64\FileSyncNative"
@@ -24,6 +27,13 @@ InstallDir "$PROGRAMFILES64\FileSyncNative"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
+; 安装包与卸载程序的文件属性跟随本次打包版本。
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "ProductName" "私有云"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileDescription" "私有云安装程序"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "ProductVersion" "${VERSION}"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileVersion" "${VERSION}"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "LegalCopyright" "© 私有云"
 
 Var WaitPid
 Var Restart
@@ -80,6 +90,16 @@ failed:
   Abort "原进程仍在运行或不属于此安装目录"
 done:
 FunctionEnd
+
+; 安装前结束旧的客户端和命令行进程，避免覆盖程序文件时被占用。
+!macro KillOldProcesses
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /IM "${APP}"'
+  Pop $0
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /IM "syc.exe"'
+  Pop $0
+  Sleep 300
+  ClearErrors
+!macroend
 
 !macro ValidateMarker bad
   ClearErrors
@@ -150,6 +170,7 @@ Section "私有云"
   SetShellVarContext all
   SetRegView 64
   Call ValidateDirectory
+  !insertmacro KillOldProcesses
   Call WaitForOldProcess
   IfFileExists "${WORK}\*.*" failed
   ${If} $Existing == 1
@@ -167,7 +188,9 @@ Section "私有云"
   WriteUninstaller "${WORK}\uninstall.new"
   IfErrors cleanup
   SetOutPath "$INSTDIR"
+  ClearErrors
   CreateDirectory "$INSTDIR\wireguard"
+  ClearErrors
   CreateDirectory "$INSTDIR\cli"
   IfErrors cleanup
   !insertmacro ReplacePayload tunnel "wireguard\wireguard.exe"
@@ -189,10 +212,37 @@ Section "私有云"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\${APP}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1
+  WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoRepair" 1
+  SectionGetSize 0 $0
+  WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" $0
   IfErrors rollback
   !insertmacro AddFileSyncPath
   IfErrors rollback
-  CreateShortcut "$SMPROGRAMS\私有云.lnk" "$INSTDIR\${APP}"
+  ; 程序及 PATH 已提交，快捷方式失败单独报告，避免撤回已成功的更新。
+  StrCpy $LinkFailed 0
+  !insertmacro EnsureLink "$SMPROGRAMS\私有云.lnk" "$SMPROGRAMS\私有云（新版）.lnk"
+  !insertmacro EnsureLink "$DESKTOP\私有云（新版）.lnk" "$DESKTOP\FileSync Native.lnk"
+  ; 与设置页共用当前用户的文件菜单，更新时同步刷新目标、图标和参数。
+  ClearErrors
+  ReadRegDWORD $0 HKCU "Software\FileSyncNative" "QuickShareDisabled"
+  ${If} $0 != 1
+    ReadRegStr $1 HKCU "${SHARE_VERB}\command" ""
+    ${If} $1 == ""
+    ${OrIf} $1 == '${SHARE_COMMAND}'
+    ${OrIf} $Existing == 1
+      ClearErrors
+      WriteRegStr HKCU "${SHARE_VERB}" "" "用私有云快传"
+      WriteRegStr HKCU "${SHARE_VERB}" "Icon" "$INSTDIR\${APP}"
+      WriteRegStr HKCU "${SHARE_VERB}" "MultiSelectModel" "Player"
+      WriteRegStr HKCU "${SHARE_VERB}\command" "" '${SHARE_COMMAND}'
+      ${If} ${Errors}
+        MessageBox MB_ICONEXCLAMATION|MB_OK "右键快传注册失败，可在设置的快传页重新启用。" /SD IDOK
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   Delete "${WORK}\client.old"
   Delete "${WORK}\cli.old"
   Delete "${WORK}\tunnel.old"
@@ -205,7 +255,12 @@ Section "私有云"
     Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APP}"'
     IfErrors restart_failed
   ${EndIf}
-  SetErrorLevel 0
+  ${If} $LinkFailed == 1
+    MessageBox MB_ICONEXCLAMATION|MB_OK "安装已完成，但快捷方式更新失败。主程序位于 $INSTDIR\${APP}。" /SD IDOK
+    SetErrorLevel 8
+  ${Else}
+    SetErrorLevel 0
+  ${EndIf}
   Goto done
 restart_failed:
   SetErrorLevel 7
@@ -254,7 +309,15 @@ Section "Uninstall"
   Delete "$INSTDIR\OFL.txt"
   Delete "$INSTDIR\${MARKER}"
   Delete "$INSTDIR\uninstall.exe"
-  Delete "$SMPROGRAMS\私有云.lnk"
+  !insertmacro RemoveOwnedLink "$SMPROGRAMS\私有云.lnk"
+  !insertmacro RemoveOwnedLink "$SMPROGRAMS\私有云（新版）.lnk"
+  !insertmacro RemoveOwnedLink "$DESKTOP\私有云（新版）.lnk"
+  !insertmacro RemoveOwnedLink "$DESKTOP\FileSync Native.lnk"
+  ReadRegStr $0 HKCU "${SHARE_VERB}\command" ""
+  ${If} $0 == '${SHARE_COMMAND}'
+    DeleteRegKey HKCU "${SHARE_VERB}"
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  ${EndIf}
   DeleteRegKey HKLM "${UNINSTALL_KEY}"
   RMDir "$INSTDIR"
   Goto done

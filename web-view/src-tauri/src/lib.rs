@@ -362,12 +362,14 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app, event| {
+        .run(|app, event| {
             // 主窗口关闭会销毁窗口；它若是最后一个窗口，Tauri 会发起退出请求。
             // 没有退出码 = 因为窗口都关了而自动触发的，拦下来保持托盘常驻；
             // 托盘「退出」调的是 app.exit(0)，带退出码，放行。
-            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
-                api.prevent_exit();
+            match event {
+                tauri::RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+                tauri::RunEvent::Exit => vpn::cleanup_on_exit(app),
+                _ => {}
             }
         });
 }

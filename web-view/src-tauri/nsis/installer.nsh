@@ -10,6 +10,14 @@
 ; "$INSTDIR\sync" is never removed in either case: it contains user-synced files.
 
 !macro NSIS_HOOK_PREUNINSTALL
+  ; 无论卸载还是升级，都先停止当前安装目录拥有的 syc0 隧道
+  IfFileExists "$INSTDIR\resources\wireguard\wireguard.exe" 0 wg_legacy
+    ExecWait '"$INSTDIR\resources\wireguard\wireguard.exe" /uninstalltunnelservice syc0'
+    Goto wg_done
+  wg_legacy:
+    IfFileExists "$INSTDIR\wireguard\wireguard.exe" 0 wg_done
+      ExecWait '"$INSTDIR\wireguard\wireguard.exe" /uninstalltunnelservice syc0'
+  wg_done:
   ${GetOptions} $CMDLINE "_?=" $0
   ${If} ${Errors}
     RmDir /r "$INSTDIR\log"
@@ -20,10 +28,7 @@
     DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "私有云"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "com.sunyuanling.filesync-desktop"
 
-    ; 只卸载我们自己的 syc0 隧道，不动用户其它 WireGuard 隧道
-    IfFileExists "$INSTDIR\wireguard\wireguard.exe" 0 wg_done
-      ExecWait '"$INSTDIR\wireguard\wireguard.exe" /uninstalltunnelservice syc0'
-    wg_done:
+    ; 只清理我们自己的 syc0 配置，不动用户其它 WireGuard 隧道
     Delete "$PROGRAMDATA\syc\syc0.conf"
     RMDir "$PROGRAMDATA\syc"
 

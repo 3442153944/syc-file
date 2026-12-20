@@ -14,7 +14,7 @@ crate-type = ["staticlib", "rlib"]
 [features]
 default = []
 desktop_system_fonts = ["yl_table_core"]
-desktop_update = ["client_core", "dep:minisign-verify", "dep:tempfile", "tokio/fs", "tokio/io-util"]
+desktop_update = ["client_core", "dep:tempfile", "tokio/fs", "tokio/io-util"]
 client_core = ["dep:bytes", "dep:http-body", "dep:url", "upload", "dep:reqwest", "dep:rusqlite", "dep:ring", "dep:fs2", "dep:tokio-util", "dep:tokio-tungstenite", "dep:futures-util", "dep:base64"]
 yl_table_demo = ["yl_table_core"]
 upload = ["dep:tokio", "dep:uuid"]
@@ -35,7 +35,6 @@ web-sys = { version = "0.3", features = ["HtmlCanvasElement", "OffscreenCanvas",
 
 # 浏览器只需表格核心，文件映射、系统信息和网络接口依赖留在原生目标。
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-minisign-verify = { version = "0.3", optional = true }
 tempfile = { version = "3", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"], optional = true }
 uuid = { version = "1", features = ["v4"], optional = true }

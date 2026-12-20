@@ -2,7 +2,7 @@
 use sys_core::client_core::update::{self, Package};
 
 #[cfg(windows)]
-pub(super) fn launch(package: &Package, public_key: &str) -> Result<(), String> {
+pub(super) fn launch(package: &Package) -> Result<(), String> {
     use std::{fs, os::windows::{ffi::OsStrExt, fs::OpenOptionsExt}, ptr::{null, null_mut}};
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let exe = std::env::current_exe().map_err(|_| "无法定位客户端")?;
@@ -15,7 +15,7 @@ pub(super) fn launch(package: &Package, public_key: &str) -> Result<(), String> 
     // 复核至启动期间不允许并发写入或替换安装包。用户取消 UAC 时保留原进程和组网。
     let _lock = fs::OpenOptions::new().read(true).share_mode(1).open(package.path())
         .map_err(|_| "安装包已被占用，请重新下载")?;
-    update::verify(package, public_key)?;
+    update::verify(package)?;
     let path: Vec<u16> = package.path().as_os_str().encode_wide().chain([0]).collect();
     // NSIS 的 /D= 必须是最后一个参数，目录有空格也不加引号。
     let mut args = std::ffi::OsString::from(format!("/S --wait-pid={} --restart /D=", std::process::id()));
@@ -32,13 +32,13 @@ pub(super) fn launch(package: &Package, public_key: &str) -> Result<(), String> 
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn launch(package: &Package, public_key: &str) -> Result<(), String> {
+pub(super) fn launch(package: &Package) -> Result<(), String> {
     use std::{path::Path, process::Command};
     let installed = Path::new("/usr/bin/filesync-native");
     if std::env::current_exe().ok().as_deref() != Some(installed) {
         return Err("请先通过新版 DEB 安装客户端，不能直接替换开发版本".into());
     }
-    update::verify(package, public_key)?;
+    update::verify(package)?;
     let result = Command::new("/usr/bin/pkexec").arg("/usr/bin/dpkg")
         .arg("--install").arg(package.path()).status()
         .map_err(|_| "无法启动 pkexec，请检查系统授权组件")?;
@@ -48,6 +48,6 @@ pub(super) fn launch(package: &Package, public_key: &str) -> Result<(), String> 
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-pub(super) fn launch(_: &Package, _: &str) -> Result<(), String> {
+pub(super) fn launch(_: &Package) -> Result<(), String> {
     Err("当前平台暂不支持安装".into())
 }

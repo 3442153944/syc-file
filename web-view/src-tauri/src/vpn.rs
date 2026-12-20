@@ -741,7 +741,25 @@ pub(crate) fn find_wireguard_exe(app: &tauri::AppHandle) -> Result<std::path::Pa
             format!(
                 "未找到内置 wireguard.exe：请确认 resources/wireguard/ 随包分发（开发模式检查 src-tauri/resources/wireguard/）。已查找：\n{searched}"
             )
-        })
+    })
+}
+
+/// 退出时同步关闭内嵌隧道并清理出口路由，保证不留后台隧道服务。
+pub(crate) fn cleanup_on_exit(app: &tauri::AppHandle) {
+    #[cfg(windows)]
+    {
+        crate::vpn_win::clear_egress_routes();
+        if let Ok(exe) = find_wireguard_exe(app) {
+            let _ = command(exe)
+                .args(["/uninstalltunnelservice", "syc0"])
+                .output();
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        let _ = run_syc(&["down", "--iface", "syc0"]);
+    }
 }
 
 /// 关闭内嵌隧道。

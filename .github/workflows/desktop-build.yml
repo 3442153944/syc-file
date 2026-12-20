@@ -57,54 +57,14 @@ jobs:
         shell: bash
         env:
           FILESYNC_DESKTOP_VERSION: ${{ inputs.version }}
-          FILESYNC_UPDATE_PUBLIC_KEY: ${{ vars.FILESYNC_UPDATE_PUBLIC_KEY }}
         run: |
           if [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then
             export FILESYNC_DESKTOP_VERSION="${GITHUB_REF_NAME#desktop-v}"
           fi
-          python scripts/build-update.py --unsigned
+          python scripts/build-update.py
       - uses: actions/upload-artifact@v4
         with:
-          name: unsigned-${{ matrix.platform }}
+          name: filesync-native-${{ matrix.platform }}
           path: desktop/target/release/bundle/${{ matrix.bundle }}/filesync-native_*_${{ matrix.suffix }}
-          if-no-files-found: error
-          retention-days: 1
-
-  # 私钥仅在独立签名步骤中可用，安装包构建、Cargo build.rs 和依赖脚本均不可见。
-  packages:
-    runs-on: ubuntu-24.04
-    needs: build
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: desktop/scripts
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: unsigned-*
-          merge-multiple: true
-          path: packages
-      - name: 安装 minisign
-        run: sudo apt-get update && sudo apt-get install -y minisign
-      - name: 签名并使用内置公钥复核
-        env:
-          FILESYNC_UPDATE_PUBLIC_KEY: ${{ vars.FILESYNC_UPDATE_PUBLIC_KEY }}
-          FILESYNC_UPDATE_SECRET_KEY: ${{ secrets.FILESYNC_UPDATE_SECRET_KEY }}
-        run: |
-          if [[ -z "$FILESYNC_UPDATE_PUBLIC_KEY" || -z "$FILESYNC_UPDATE_SECRET_KEY" ]]; then
-            if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-              echo "::error::发布标签必须配置独立的 Slint 更新密钥对"
-              exit 1
-            fi
-            echo "::warning::缺少 Slint 签名配置，仅供手动安装"
-            exit 0
-          fi
-          for package in packages/filesync-native_*; do
-            python3 desktop/scripts/build-update.py --sign-only "$package"
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: filesync-native
-          path: packages/
           if-no-files-found: error
           retention-days: 30

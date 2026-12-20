@@ -124,7 +124,7 @@ func (h *APIHandler) Publish(c *gin.Context) {
 		req.Platform = "android"
 	}
 	req.Signature = strings.TrimSpace(req.Signature)
-	code, err := validateTarget(req.Platform, req.Arch, req.BundleType, req.VersionName, req.Signature, req.FileName)
+	code, err := validateTarget(req.Platform, req.Arch, req.BundleType, req.VersionName, req.FileName)
 	if err != nil {
 		jsonErr(c, 400, err.Error())
 		return
@@ -168,10 +168,6 @@ func (h *APIHandler) Publish(c *gin.Context) {
 		MinVersionCode: req.MinVersionCode,
 		Enabled:        enabled,
 		UploaderID:     claims,
-	}
-	if err := verifyDesktopRelease(&rel); err != nil {
-		jsonErr(c, 400, err.Error())
-		return
 	}
 	var existing model.AppRelease
 	err = h.db.Where("platform = ? AND version_code = ? AND arch = ? AND bundle_type = ?", req.Platform, req.VersionCode, req.Arch, req.BundleType).First(&existing).Error
@@ -244,13 +240,6 @@ func (h *APIHandler) UpdateRelease(c *gin.Context) {
 			minimum, err := strconv.ParseInt(fmt.Sprint(value), 10, 64)
 			if err != nil || minimum < 0 || minimum > rel.VersionCode {
 				jsonErr(c, 400, "最低版本号无效")
-				return
-			}
-		}
-		// 已被移除或损坏的包仍允许下架，但重新上架前必须复验。
-		if patch["enabled"] == true || (rel.Enabled && patch["enabled"] != false) {
-			if err := verifyDesktopRelease(&rel); err != nil {
-				jsonErr(c, 400, err.Error())
 				return
 			}
 		}

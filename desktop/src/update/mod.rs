@@ -7,10 +7,6 @@ use std::{cell::RefCell, sync::Arc, time::{Duration, Instant}};
 use sys_core::client_core::update::{self as core, Package, Release};
 
 pub const VERSION: &str = env!("FILESYNC_DESKTOP_VERSION");
-const PUBLIC_KEY: &str = match option_env!("FILESYNC_UPDATE_PUBLIC_KEY") {
-    Some(value) => value,
-    None => "",
-};
 
 #[derive(Default)]
 struct State {
@@ -58,7 +54,7 @@ pub fn logout() {
     if let Some(ui) = shell::main_window() { ui.set_update_required(false); }
 }
 
-// WS 只用于触发检查。不能使用广播中的 URL、签名或强更标记直接执行安装。
+// WS 只用于触发检查。不能使用广播中的 URL 或强更标记直接执行安装。
 pub fn on_release(event: &Value) {
     let Ok((platform, arch, bundle)) = core::target() else { return };
     if event["platform"] != platform || event["arch"] != arch || event["bundle_type"] != bundle {
@@ -214,11 +210,10 @@ fn download() {
         Some(request)
     }) else { return };
     refresh();
-    if PUBLIC_KEY.is_empty() { return finish(revision, Err("当前构建未配置更新公钥，无法验证安装包".into())); }
     let Ok(api) = ctx.client() else { return finish(revision, Err("登录已失效".into())) };
     let task = ctx.handle.spawn(async move {
         let last = std::sync::Mutex::new(Instant::now());
-        let result = core::download(&api, &release, PUBLIC_KEY, move |received, total| {
+        let result = core::download(&api, &release, move |received, total| {
             let mut last = last.lock().unwrap();
             if received != total && last.elapsed() < Duration::from_millis(120) { return; }
             *last = Instant::now();
@@ -226,7 +221,7 @@ fn download() {
                 STATE.with_borrow_mut(|s| {
                     if s.revision != revision || s.stage != "downloading" { return; }
                     s.received = received;
-                    if received == total { s.message = "正在校验文件和签名…".into(); }
+                    if received == total { s.message = "正在校验文件…".into(); }
                 });
                 refresh();
             });
@@ -238,7 +233,7 @@ fn download() {
                     STATE.with_borrow_mut(|s| {
                         s.package = Some(Arc::new(package));
                         s.stage = "ready";
-                        s.message = "安装包已通过完整性和签名校验".into();
+                        s.message = "安装包已通过完整性校验".into();
                     });
                     finish(revision, Ok(()));
                 }
@@ -255,7 +250,7 @@ fn install() {
         let request = (s.ctx.clone()?, s.package.clone()?, s.revision.wrapping_add(1));
         s.revision = request.2;
         s.stage = "installing";
-        s.message = "正在复核签名，请完成系统授权…".into();
+        s.message = "正在校验安装包，请完成系统授权…".into();
         Some(request)
     }) else { return };
     if library::incoming::busy() || panels::release_pending() {
@@ -267,7 +262,7 @@ fn install() {
         let latest = core::check(&api, VERSION).await;
         let result = match latest {
             Ok(Some(release)) if package.matches(&release) => {
-                tokio::task::spawn_blocking(move || installer::launch(&package, PUBLIC_KEY))
+                tokio::task::spawn_blocking(move || installer::launch(&package))
                     .await.unwrap_or_else(|_| Err("启动安装器失败".into()))
             }
             Ok(_) => Err("发布版本已下架或变更，请重新检查更新".into()),

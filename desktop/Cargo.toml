@@ -5,7 +5,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
-base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "unstable-winit-030", "renderer-software", "compat-1-18", "software-renderer-systemfonts"] }
 sys_core = { path = "../sys_core", features = ["client_core", "desktop_system_fonts", "desktop_update"] }

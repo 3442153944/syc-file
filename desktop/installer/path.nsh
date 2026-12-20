@@ -55,7 +55,6 @@ Function ${PREFIX}FileSyncPath
 path_check_file:
   IfFileExists "$9\syc.exe" 0 path_done
 !endif
-path_open:
   System::Call 'advapi32::RegOpenKeyExW(p -2147483646,w "SYSTEM\CurrentControlSet\Control\Session Manager\Environment",i 0,i 0x103,*p .r0)i.r1'
   StrCmp $1 0 0 path_done
   System::Call 'advapi32::RegQueryValueExW(p r0,w "Path",p 0,*i .r2,p 0,*i .r3)i.r1'

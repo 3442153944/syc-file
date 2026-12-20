@@ -1,7 +1,6 @@
 package update
 
 import (
-	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
@@ -39,7 +38,7 @@ func desktopVersionCode(version string) (int64, error) {
 	return v[0]*10000 + v[1]*100 + v[2], nil
 }
 
-func validateTarget(platform, arch, bundle, version, signature, name string) (int64, error) {
+func validateTarget(platform, arch, bundle, version, name string) (int64, error) {
 	if platform == "android" {
 		if arch != "" || bundle != "" {
 			return 0, errors.New("Android 无需选择桌面架构或包类型")
@@ -58,24 +57,6 @@ func validateTarget(platform, arch, bundle, version, signature, name string) (in
 	}
 	if strings.ContainsAny(name, "/\\") || !strings.HasSuffix(strings.ToLower(name), ext) {
 		return 0, errors.New("安装包扩展名与包类型不匹配")
-	}
-	if len(signature) > 16384 {
-		return 0, errors.New("signature too large")
-	}
-	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(signature))
-	if err != nil {
-		return 0, errors.New("请上传构建产物旁的 .sig 签名文件")
-	}
-	// 发布入口只校验签名信封、预哈希算法和目标声明；安装前由原生客户端用内置公钥验签。
-	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(decoded), "\r\n", "\n")), "\n")
-	if len(lines) != 4 || !strings.HasPrefix(lines[0], "untrusted comment: ") ||
-		lines[2] != "trusted comment: filesync-native|"+bundle+"|"+platform+"|"+arch+"|"+version {
-		return 0, errors.New("签名声明与原生客户端发布目标不匹配")
-	}
-	sig, sigErr := base64.StdEncoding.DecodeString(lines[1])
-	global, globalErr := base64.StdEncoding.DecodeString(lines[3])
-	if sigErr != nil || globalErr != nil || len(sig) != 74 || string(sig[:2]) != "ED" || len(global) != 64 {
-		return 0, errors.New("原生客户端需要 minisign 预哈希签名")
 	}
 	return desktopVersionCode(version)
 }

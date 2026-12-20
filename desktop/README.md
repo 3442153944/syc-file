@@ -44,15 +44,13 @@ cargo build --locked
 
 在 `desktop` 目录使用 Python 3.10 以上版本。Windows x64 需要 NSIS 3，Linux amd64 和 arm64 需要 dpkg。构建同时生成桌面程序和 `syc`。
 
-- 本地手动安装可使用 `python scripts/build-update.py --unsigned`。未内置公钥的构建不能发布或安装在线更新。
+- 直接运行 `python scripts/build-update.py` 即可打包，不需要更新密钥、密码或 `.sig` 文件。
 - 正式发布使用 `python scripts/build-update.py --version 0.1.1`。稳定版本为三段数字，次版本和修订号最多两位。省略版本时使用 Cargo 包版本。
-- `FILESYNC_UPDATE_PUBLIC_KEY` 为新版 minisign 两行公钥文件整体的标准 Base64。构建桌面程序和启动发布服务端时使用同一份公钥。服务端不需要私钥。
-- 本机签名器使用 `FILESYNC_UPDATE_SECRET_KEY_PATH` 指向外部 minisign 私钥文件，或由 CI 的 `FILESYNC_UPDATE_SECRET_KEY` 提供完整文件的 Base64。私钥不进入仓库、安装包或服务器。不要在开启网络明文调试时发布。
-- GitHub Actions 使用同名公钥变量和私钥 Secret。标签为 `desktop-v0.1.1` 等。标签构建缺少签名配置时不得发布。CI 提供构建产物，仍需管理员确认上架。
+- 在线更新不使用发布签名：服务端保存安装包与 BLAKE3 哈希，客户端检查、下载并验证大小和 BLAKE3 哈希，安装前再次确认发布版本未变。
+- GitHub Actions 按标签或手动触发构建并上传安装包产物，仍需管理员确认上架。
 
-Windows 产物位于 `target/release/bundle/nsis`，Linux 位于 `target/release/bundle/deb`。安装包及同名附加 `.sig` 的签名文件必须配套。可信注释包含客户端标识、包类型、平台、架构及版本，不能通过重命名混用安装包。
+Windows 产物位于 `target/release/bundle/nsis`，Linux 位于 `target/release/bundle/deb`。安装包文件名包含包类型、平台、架构和版本，需与发布目标匹配。
 
-管理员在“应用更新”选择平台和配套文件，指定服务端允许写入的目录，上传后核对版本、最低版本、说明及强制策略，再确认发布。相同平台、架构、包类型和版本号会替换原记录。服务端在上架前复核签名，客户端通过 HTTPS 检查、下载并验证大小、BLAKE3 和签名。安装前再次确认发布版本未变。
+管理员在“应用更新”选择平台和安装包，指定服务端允许写入的目录，上传后核对版本、最低版本、说明及强制策略，再确认发布。相同平台、架构、包类型和版本号会替换原记录。
 
 Windows 安装器申请管理员权限，默认安装到 `Program Files\FileSyncNative`。更新时等待旧客户端退出，停止当前安装目录拥有的 `WireGuardTunnel$syc0` 后替换文件。无法停止时中止安装。不会批量结束其他 WireGuard 实例。安装器将 `cli` 子目录添加到系统 PATH，新终端可使用 `syc --help`。卸载仅移除自有 PATH 项。Linux 包提供 `/usr/bin/filesync-native` 和 `/usr/bin/syc`，应用内更新需系统提供 pkexec。
-

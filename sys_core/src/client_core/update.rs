@@ -1,11 +1,9 @@
-//! 原生桌面更新。检查结果固定节点，下载与安装均使用内置公钥校验签名及目标。
-mod signature;
+//! 原生桌面更新。检查结果固定节点，下载与安装均校验大小和 BLAKE3 哈希。
 
 use super::api::{client::ApiClient, routes};
 use serde::Deserialize;
-use std::{collections::HashMap, path::{Path, PathBuf}};
+use std::{collections::HashMap, fs::File, io::Read, path::{Path, PathBuf}};
 use tokio::io::AsyncWriteExt;
-pub use signature::verify_publish;
 
 #[derive(Clone, Deserialize)]
 pub struct Release {
@@ -24,7 +22,6 @@ pub struct Release {
     #[serde(default)]
     min_version_code: u64,
     enabled: bool,
-    signature: String,
     file_hash: String,
     #[serde(skip)]
     origin: String,
@@ -87,7 +84,6 @@ impl Release {
             return Err("安装包文件名与平台不匹配".into());
         }
         blake3::Hash::from_hex(&self.file_hash).map_err(|_| "缺少有效的 BLAKE3 文件哈希")?;
-        signature::parse(&self.signature, &self.platform, &self.arch, &self.bundle_type, &self.version_name)?;
         Ok(())
     }
 
@@ -126,7 +122,7 @@ impl Package {
 
     pub fn matches(&self, release: &Release) -> bool {
         self.release.id == release.id && self.release.version_code == release.version_code
-            && self.release.file_size == release.file_size && self.release.signature == release.signature
+            && self.release.file_size == release.file_size
             && self.release.file_hash.eq_ignore_ascii_case(&release.file_hash)
     }
 
@@ -138,14 +134,10 @@ impl Package {
 pub async fn download(
     client: &ApiClient,
     release: &Release,
-    public_key: &str,
     progress: impl Fn(u64, u64) + Send,
 ) -> Result<Package, String> {
     release.validate()?;
     if release.origin != client.server_url() { return Err("更新节点已切换，请重新检查版本".into()); }
-    let key = signature::key(public_key)?;
-    let sig = signature::parse(&release.signature, &release.platform, &release.arch, &release.bundle_type, &release.version_name)?;
-    key.verify_stream(&sig).map_err(|_| "发布签名与内置公钥不匹配")?;
     let mut response = client.download_update(release.id).await?;
     if response.content_length().is_some_and(|len| len != release.file_size) {
         return Err("安装包长度与发布信息不符".into());
@@ -167,27 +159,48 @@ pub async fn download(
     if received != release.file_size || !hash.finalize().to_hex().as_str().eq_ignore_ascii_case(&release.file_hash) {
         return Err("更新包长度或文件哈希不符".into());
     }
-    // 从落盘文件重新读取并验签，避免只验证网络缓冲区。
+    // 从落盘文件重新读取并校验哈希，避免只验证网络缓冲区。
     let package = Package { path, release: release.clone() };
-    let public_key = public_key.to_owned();
     tokio::task::spawn_blocking(move || {
-        verify(&package, &public_key)?;
+        verify(&package)?;
         Ok(package)
     }).await.map_err(|_| "更新包校验任务中断")?
 }
 
-pub fn verify(package: &Package, public_key: &str) -> Result<(), String> {
-    verify_file(package.path(), &package.release, public_key)
+pub fn verify(package: &Package) -> Result<(), String> {
+    verify_file(package.path(), &package.release)
 }
 
-pub fn verify_file(path: &Path, release: &Release, public_key: &str) -> Result<(), String> {
+pub fn verify_file(path: &Path, release: &Release) -> Result<(), String> {
     release.validate()?;
-    let (size, hash) = verify_publish(path, public_key, &release.signature, &release.platform,
-        &release.arch, &release.bundle_type, &release.version_name)?;
+    let ext = if release.platform == "windows" { "exe" } else { "deb" };
+    if !path.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case(ext)) {
+        return Err("安装包路径或文件类型无效".into());
+    }
+    let (size, hash) = file_hash(path)?;
     if size != release.file_size || !hash.eq_ignore_ascii_case(&release.file_hash) {
         return Err("安装包已变化，请重新下载".into());
     }
     Ok(())
+}
+
+/// 计算本地文件大小与 BLAKE3 哈希，供发布上传前后核对同一文件。
+pub fn file_hash(path: &Path) -> Result<(u64, String), String> {
+    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Err("安装包路径或文件类型无效".into());
+    }
+    let mut file = File::open(path).map_err(|_| "无法读取安装包")?;
+    let mut buf = vec![0; 256 * 1024];
+    let mut size = 0;
+    let mut hash = blake3::Hasher::new();
+    loop {
+        let n = file.read(&mut buf).map_err(|_| "安装包读取中断")?;
+        if n == 0 { break; }
+        size += n as u64;
+        hash.update(&buf[..n]);
+    }
+    if size == 0 { return Err("安装包为空".into()); }
+    Ok((size, hash.finalize().to_hex().to_string()))
 }
 
 #[cfg(test)]

@@ -38,6 +38,13 @@ fn set_active(enable: bool) -> io::Result<()> {
     } else if active()? {
         current.delete_subkey_all(KEY)?;
     }
+    // 安装器遵守显式停用偏好，避免升级又把已取消的菜单加回来。
+    current.create_subkey(r"Software\FileSyncNative")?.0
+        .set_value("QuickShareDisabled", &u32::from(!enable))?;
+    unsafe {
+        use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+        SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null());
+    }
     Ok(())
 }
 

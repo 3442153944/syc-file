@@ -5,7 +5,7 @@ import { Theme } from "@ui/theme.slint";
 import { AboutBridge } from "@ui/settings/about.slint";
 import { HotkeyBridge, HotkeySettings } from "@ui/settings/hotkey.slint";
 
-// 资源管理器集成为当前 Windows 用户独立开关，应用启动时不会自动安装。
+// 安装器为当前用户注册快传，设置页允许单独停用或重新启用。
 export global ShellMenu {
     in property <bool> supported;
     in property <bool> elevated;
