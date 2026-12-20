@@ -1,0 +1,174 @@
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { Icons } from "@ui/assets/icons.slint";
+import { ComboBox } from "std-widgets.slint";
+import { Theme } from "@ui/theme.slint";
+import { AboutBridge } from "@ui/settings/about.slint";
+import { HotkeyBridge, HotkeySettings } from "@ui/settings/hotkey.slint";
+
+// 安装器为当前用户注册快传，设置页允许单独停用或重新启用。
+export global ShellMenu {
+    in property <bool> supported;
+    in property <bool> elevated;
+    in property <string> restart-status;
+    callback restart-admin();
+    in property <bool> registered;
+    in property <string> status;
+    callback toggle();
+    callback refresh();
+}
+
+component SettingsRow inherits HorizontalLayout {
+    in property <string> name;
+    spacing: label.preferred-height * 0.6;
+    alignment: start;
+    label := Text {
+        width: max(root.width * 0.17, self.preferred-width);
+        text: root.name;
+        color: Theme.text;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    @children
+}
+
+// 主题直接由主窗口保存。涉及路由和账号权限的操作仍交给主窗口统一分发。
+export component SettingsPanel inherits Rectangle {
+    in property <bool> logged-in;
+    in property <bool> transfers;
+    in property <bool> quick-share;
+    in property <bool> quick-settings;
+    in property <int> scheme;
+    callback choose(string);
+    callback set-theme(int);
+    callback dismiss();
+    private property <int> tab: 0;
+    private property <bool> show-quick: logged-in && (quick-settings || quick-share || transfers);
+    // 以窗口短边和可读字号控制弹窗比例，窄窗口优先为操作按钮保留空间。
+    private property <length> unit: clamp(min(root.width / 92, root.height / 52), Theme.rpx(14), Theme.rpx(20));
+    changed show-quick => { if !root.show-quick && root.tab == 1 { root.tab = 0; } }
+    changed tab => { if root.tab == 1 && ShellMenu.supported { ShellMenu.refresh(); } }
+    background: Theme.scrim;
+    TouchArea { clicked => { root.dismiss(); } }
+    panel := Rectangle {
+        width: min(parent.width * 0.94, root.unit * 48.5);
+        height: min(parent.height * 0.94, max(root.unit * 20.4, content.preferred-height));
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: root.unit * 0.55;
+        background: Theme.surface;
+        drop-shadow-color: Theme.auth-shadow;
+        drop-shadow-blur: root.unit * 1.7;
+        TouchArea {}
+        content := VerticalLayout {
+            padding: root.unit * 1.15;
+            spacing: root.unit;
+            HorizontalLayout {
+                height: root.unit * 2;
+                Text {
+                    text: "系统设置";
+                    color: Theme.text;
+                    font-size: root.unit * 1.28;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                YlButton {
+                    variant: YlButtonStyle.icon-only;
+                    icon: Icons.close;
+                    description: "关闭";
+                    width: Theme.rpx(34);
+                    height: root.unit * 2;
+                    clicked => { root.dismiss(); }
+                }
+            }
+            Rectangle {
+                height: root.unit * 3;
+                Rectangle { y: parent.height - self.height; height: Theme.line; background: Theme.border; }
+                HorizontalLayout {
+                    spacing: root.unit * 2.5;
+                    alignment: start;
+                    YlButton { variant: YlButtonStyle.tab; text: "通用"; height: root.unit * 3; selected: root.tab == 0; clicked => { root.tab = 0; } }
+                    if root.show-quick : YlButton { variant: YlButtonStyle.tab; text: "快传"; height: root.unit * 3; selected: root.tab == 1; clicked => { root.tab = 1; } }
+                    YlButton { variant: YlButtonStyle.tab; text: "网络"; height: root.unit * 3; selected: root.tab == 2; clicked => { root.tab = 2; } }
+                    YlButton { variant: YlButtonStyle.tab; text: "关于"; height: root.unit * 3; selected: root.tab == 3; clicked => { root.tab = 3; } }
+                }
+            }
+            VerticalLayout {
+                spacing: root.unit;
+                alignment: start;
+                vertical-stretch: 1;
+                if root.tab == 0 : SettingsRow {
+                    name: "外观";
+                    ComboBox {
+                        width: min(panel.width * 0.55, root.unit * 12);
+                        model: ["跟随系统", "浅色", "深色"];
+                        current-index: root.scheme;
+                        selected(value) => { root.set-theme(self.current-index); }
+                    }
+                }
+                if root.tab == 0 : SettingsRow {
+                    name: "工具";
+                    if root.logged-in : YlButton { text: panel.width < root.unit * 32 ? "刷新" : "刷新当前页"; clicked => { root.choose("refresh"); } }
+                    if root.logged-in : YlButton { text: panel.width < root.unit * 32 ? "日志" : "日志窗口"; clicked => { root.choose("LogViewer"); } }
+                    YlButton { text: "退出程序"; variant: YlButtonStyle.danger; clicked => { root.choose("quit"); } }
+                }
+                if root.tab == 0 && ShellMenu.supported : SettingsRow {
+                    name: "运行权限";
+                    YlButton {
+                        text: ShellMenu.elevated ? "当前为管理员模式" : "以管理员身份重启";
+                        enabled: !ShellMenu.elevated;
+                        clicked => { ShellMenu.restart-admin(); }
+                    }
+                }
+                if root.tab == 0 && ShellMenu.restart-status != "" : Text {
+                    text: ShellMenu.restart-status;
+                    wrap: word-wrap;
+                    color: Theme.warning;
+                }
+                if root.tab == 1 && root.logged-in && root.quick-settings : SettingsRow {
+                    name: "链接有效期";
+                    YlButton { text: "快传设置"; clicked => { root.choose("QuickShareSettings"); } }
+                }
+                if root.tab == 1 && root.logged-in && root.quick-share && HotkeyBridge.supported : HotkeySettings {}
+                if root.tab == 1 && root.logged-in && (root.quick-share || root.transfers) : SettingsRow {
+                    name: "文件快传";
+                    if root.quick-share : YlButton { text: "快速分享"; clicked => { root.choose("QuickPaste"); } }
+                    if root.transfers : YlButton { text: "传输列表"; clicked => { root.choose("TransferList"); } }
+                }
+                if root.tab == 1 && root.quick-share && ShellMenu.supported : SettingsRow {
+                    name: "资源管理器";
+                    YlButton {
+                        text: ShellMenu.registered ? "取消右键快传" : "启用右键快传";
+                        clicked => { ShellMenu.toggle(); }
+                    }
+                }
+                if root.tab == 1 && root.quick-share && ShellMenu.supported && ShellMenu.status != "" : Text {
+                    text: ShellMenu.status;
+                    color: Theme.muted;
+                    font-size: Theme.rpx(12);
+                    wrap: word-wrap;
+                }
+                // 登录前也允许切换节点，确保当前入口不可用时有恢复路径。
+                if root.tab == 2 : SettingsRow {
+                    name: "节点设置";
+                    YlButton { text: "打开网络节点设置"; clicked => { root.choose("nodes"); } }
+                }
+                if root.tab == 3 : SettingsRow {
+                    name: "版本";
+                    Text { text: "私有云  v" + AboutBridge.version; color: Theme.text; vertical-alignment: center; }
+                }
+                if root.tab == 3 : SettingsRow {
+                    name: "备案";
+                    YlButton { text: AboutBridge.filing-number; variant: YlButtonStyle.link; clicked => { AboutBridge.filing(); } }
+                }
+                if root.tab == 3 : SettingsRow {
+                    name: "更新";
+                    YlButton { text: "关于私有云 / 检查更新"; clicked => { root.choose("about"); } }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                YlButton { text: "关闭"; clicked => { root.dismiss(); } }
+            }
+        }
+    }
+}

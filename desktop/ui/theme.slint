@@ -1,0 +1,44 @@
+export global Theme {
+    // Slint 已处理系统 DPI。这里仅按窗口可用空间调整界面密度，不再乘系统缩放率。
+    // 窗口基准尺寸和发丝线保持稳定。表格坐标使用连续单位，文字和控件边界取整。
+    out property <length> line: 1px;
+    private property <float> scale: 1;
+    out property <length> unit: line * scale;
+    public pure function rpx(value: float) -> length {
+        return round(value * self.scale) * self.line;
+    }
+    public function fit(w: length, h: length) {
+        // 旋转只改变排版方向，不改变同一屏幕上的文字密度。
+        // 短边约束可读空间，长边限制超宽或超高窗口的放大幅度。
+        let short-side = min(w, h) / self.line;
+        let long-side = max(w, h) / self.line;
+        self.scale = clamp(min(short-side / 860, long-side / 1440), 1, 1.5);
+    }
+    in-out property <bool> dark: false;
+    out property <color> bg: dark ? #11161d : #f4f6f8;
+    out property <color> surface: dark ? #1b232d : #ffffff;
+    out property <color> stripe: dark ? #212b37 : #f7f9fc;
+    out property <color> text: dark ? #e2e8f0 : #243140;
+    out property <color> muted: dark ? #94a3b8 : #64748b;
+    out property <color> primary: dark ? #43ba98 : #168568;
+    out property <color> border: dark ? #303b48 : #e4e8ed;
+    out property <color> soft: dark ? #18352c : #edf7f3;
+    out property <color> warning: dark ? #e6b75c : #ac6300;
+    out property <color> cpu-chart: dark ? #75aaee : #3979c6;
+    out property <color> memory-chart: dark ? #b39ae8 : #8b6bc1;
+    out property <color> scrim: #0006;
+    out property <color> danger: dark ? #f0808a : #c43d4b;
+    // 登录背景使用与旧端一致的品牌渐变，弹层和卡片沿用明暗主题语义色。
+    out property <color> gradient: dark ? #18352c : #43aa90;
+    out property <color> brand: dark ? #60c9aa : #11755b;
+    out property <color> shadow: #0002;
+    out property <color> auth-shadow: #0003;
+    out property <color> on-brand: dark ? #11161d : #ffffff;
+}
+export component Card inherits Rectangle {
+    border-radius: Theme.rpx(8);
+    border-color: Theme.border;
+    border-width: Theme.line;
+    background: Theme.surface;
+}
+

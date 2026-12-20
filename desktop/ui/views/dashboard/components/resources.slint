@@ -1,0 +1,79 @@
+import { YlProgress } from "@ui/components/yl-progress.slint";
+import { Theme } from "@ui/theme.slint";
+import { Overview } from "@ui/views/dashboard/bridge.slint";
+import { TrendLine } from "@ui/components/trend-line.slint";
+
+export component Resources inherits Rectangle {
+    // 资源区在窄屏上下排布，避免磁盘进度和容量挤占 CPU、内存读数。
+    in property <bool> stacked;
+    // 仅首页挂载时刷新，首屏请求或前一次采样未完成时不重复发起。
+    Timer {
+        interval: 15s;
+        running: !Overview.sampling;
+        triggered => { Overview.sample(); }
+    }
+    private property <length> disk-height: max(1, Overview.disks.length) * Theme.rpx(24);
+    height: stacked ? Theme.rpx(94) + disk-height : max(Theme.rpx(96), disk-height);
+    HorizontalLayout {
+        x: 0; y: 0;
+        width: root.stacked ? root.width : root.width * 0.42;
+        height: Theme.rpx(86);
+        spacing: Theme.rpx(16);
+        for name[i] in ["CPU", "内存"] : VerticalLayout {
+            width: (parent.width - Theme.rpx(16)) / 2;
+            spacing: Theme.rpx(2);
+            HorizontalLayout {
+                spacing: Theme.rpx(5);
+                Text { text: name; color: Theme.muted; font-size: Theme.rpx(13); }
+                Text {
+                    text: i == 0 ? Overview.cores : Overview.memory-size;
+                    color: Theme.muted; font-size: Theme.rpx(12);
+                    min-width: 0; horizontal-stretch: 1;
+                    horizontal-alignment: right; overflow: elide;
+                }
+            }
+            Text {
+                text: i == 0 ? Overview.cpu : Overview.memory;
+                color: Theme.text; font-size: Theme.rpx(26); font-weight: 600;
+            }
+            TrendLine {
+                width: Theme.rpx(72);
+                height: Theme.rpx(28);
+                ink: i == 0 ? Theme.cpu-chart : Theme.memory-chart;
+                samples: i == 0 ? Overview.cpu-trend : Overview.memory-trend;
+            }
+        }
+    }
+    VerticalLayout {
+        x: root.stacked ? 0 : root.width * 0.45;
+        y: root.stacked ? Theme.rpx(94) : 0;
+        width: root.width - self.x;
+        height: root.disk-height;
+        for disk in Overview.disks : HorizontalLayout {
+            spacing: Theme.rpx(8);
+            Text {
+                width: min(Theme.rpx(70), root.width * 0.15); text: disk.name;
+                color: Theme.muted; overflow: elide; vertical-alignment: center; font-size: Theme.rpx(12);
+            }
+            YlProgress {
+                height: Theme.rpx(6);
+                y: (parent.height - self.height) / 2;
+                percent: disk.percentage;
+            }
+            Text {
+                width: min(Theme.rpx(144), root.width * 0.46);
+                text: disk.caption; color: Theme.muted; font-size: Theme.rpx(12);
+                horizontal-alignment: right; vertical-alignment: center; overflow: elide;
+            }
+            Text {
+                width: Theme.rpx(36);
+                text: disk.usage; color: Theme.text; font-size: Theme.rpx(12);
+                horizontal-alignment: right; vertical-alignment: center;
+            }
+        }
+        if Overview.disks.length == 0 : Text {
+            text: Overview.state == "加载中…" ? "正在读取磁盘…" : "无可用磁盘";
+            color: Theme.muted; font-size: Theme.rpx(13);
+        }
+    }
+}

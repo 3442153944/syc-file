@@ -5,6 +5,8 @@
 // 不上传服务器——各设备各自维护自己的映射。
 package com.sunyuanling.filesync.ui.screen.files
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -54,7 +56,8 @@ fun SyncFolderMapScreen(navController: NavController) {
     val vm = viewModel<SyncFolderMapViewModel>()
     val state by vm.uiState.collectAsState()
     val mappings by vm.mappings.collectAsState()
-    var editing by remember { mutableStateOf(false) }
+    var editingId by remember { mutableStateOf<Long?>(null) }
+    var removingId by remember { mutableStateOf<Long?>(null) }
 
     // 未映射提示：这个 folder 只弹一次，用户选"稍后"后不再重复打扰
     var prompted by remember { mutableStateOf(false) }
@@ -98,41 +101,64 @@ fun SyncFolderMapScreen(navController: NavController) {
         )
     }
 
-    // 编辑映射路径对话框
-    if (editing && currentFolder != null) {
-        var path by remember(currentFolder.id) {
-            mutableStateOf(mappings[currentFolder.id]?.localPath ?: vm.defaultPathFor(currentFolder))
+    // 固定正在编辑的编号，避免刷新完成后把路径写给另一目录。
+    editingId?.let { id ->
+        val folder = currentFolder?.takeIf { it.id == id }
+        val existing = mappings[id]
+        var path by remember(id) {
+            mutableStateOf(existing?.localPath ?: folder?.let(vm::defaultPathFor).orEmpty())
         }
+        var failed by remember(id) { mutableStateOf(false) }
+        val parts = path.trim().split('/')
+        val valid = path.trim().startsWith("/") && ".." !in parts &&
+            parts.any { it.isNotBlank() && it != "." }
         AlertDialog(
-            onDismissRequest = { editing = false },
+            onDismissRequest = { editingId = null },
             title = { Text("本地目录映射") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(currentFolder.name.ifEmpty { currentFolder.remotePath }, fontWeight = FontWeight.Medium)
+                    Text(folder?.name?.ifEmpty { folder.remotePath } ?: "本机映射 #$id", fontWeight = FontWeight.Medium)
                     OutlinedTextField(
                         value = path,
                         onValueChange = { path = it },
                         label = { Text("本地目录绝对路径") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    TextButton(onClick = { path = vm.defaultPathFor(currentFolder) }) {
+                    if (!valid) Text("请选择根目录下的具体文件夹，路径不能包含 ..")
+                    if (failed) Text("保存失败，请检查目录和后台服务")
+                    if (folder != null) TextButton(onClick = { path = vm.defaultPathFor(folder) }) {
                         Text("使用默认路径", fontSize = 13.sp)
                     }
                 }
             },
             confirmButton = {
                 TextButton(
+                    enabled = valid && (existing != null || folder != null),
                     onClick = {
-                        if (path.isNotBlank()) {
-                            vm.setMapping(currentFolder.id, path.trim(), enabled = true)
-                        }
-                        editing = false
+                        failed = !vm.setMapping(id, path.trim(), existing?.enabled ?: true)
+                        if (!failed) editingId = null
                     }
                 ) { Text("保存") }
             },
             dismissButton = {
-                TextButton(onClick = { editing = false }) { Text("取消") }
+                TextButton(onClick = { editingId = null }) { Text("取消") }
             }
+        )
+    }
+
+    removingId?.let { id ->
+        AlertDialog(
+            onDismissRequest = { removingId = null },
+            title = { Text("解除本机映射？") },
+            text = { Text("将停止同步目录 #$id，已有文件会保留。重新绑定需要连接服务器。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    prompted = true
+                    vm.removeMapping(id)
+                    removingId = null
+                }) { Text("解除映射") }
+            },
+            dismissButton = { TextButton(onClick = { removingId = null }) { Text("取消") } }
         )
     }
 
@@ -157,6 +183,7 @@ fun SyncFolderMapScreen(navController: NavController) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -173,7 +200,19 @@ fun SyncFolderMapScreen(navController: NavController) {
                 ) { CircularProgressIndicator() }
             }
             state.error?.let { ErrorCard(message = it) }
-            if (!state.loading && currentFolder == null && state.error == null) {
+            if (currentFolder == null && mappings.isNotEmpty()) {
+                Text("显示本机已保存的映射。可离线修改，远端状态待连接后确认。")
+                mappings.values.forEach { local ->
+                    FolderMapCard(
+                        folder = null,
+                        mapping = local,
+                        onEdit = { editingId = local.folderId },
+                        onRemove = { removingId = local.folderId },
+                        onToggle = { enabled -> vm.setMapping(local.folderId, local.localPath, enabled) }
+                    )
+                }
+            }
+            if (!state.loading && currentFolder == null && state.error == null && mappings.isEmpty()) {
                 Text(
                     text = "暂无同步文件夹，请先在桌面端创建",
                     fontSize = 14.sp,
@@ -185,7 +224,8 @@ fun SyncFolderMapScreen(navController: NavController) {
                 FolderMapCard(
                     folder = folder,
                     mapping = mappings[folder.id],
-                    onEdit = { editing = true },
+                    onEdit = { editingId = folder.id },
+                    onRemove = { removingId = folder.id },
                     onToggle = { enabled ->
                         val m = mappings[folder.id]
                         if (m != null) {
@@ -203,9 +243,10 @@ fun SyncFolderMapScreen(navController: NavController) {
 
 @Composable
 private fun FolderMapCard(
-    folder: SyncFolderInfo,
+    folder: SyncFolderInfo?,
     mapping: SyncMapping?,
     onEdit: () -> Unit,
+    onRemove: () -> Unit,
     onToggle: (Boolean) -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -217,13 +258,13 @@ private fun FolderMapCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = folder.name.ifEmpty { folder.remotePath.substringAfterLast('/').substringAfterLast('\\') },
+                        text = if (folder == null) "本机映射 #${mapping?.folderId}" else folder.name.ifEmpty { folder.remotePath.substringAfterLast('/').substringAfterLast('\\') },
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "远端 ${folder.remotePath} · ${directionLabel(folder.direction)}" +
+                        text = if (folder == null) "远端状态未知" else "远端 ${folder.remotePath} · ${directionLabel(folder.direction)}" +
                                 if (!folder.enabled) " · 服务端已停用" else "",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.outline,
@@ -234,7 +275,7 @@ private fun FolderMapCard(
                 Switch(
                     checked = mapping?.enabled == true,
                     onCheckedChange = onToggle,
-                    enabled = folder.enabled
+                    enabled = folder?.enabled ?: true
                 )
             }
             HorizontalDivider()
@@ -252,6 +293,7 @@ private fun FolderMapCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (mapping != null) TextButton(onClick = onRemove) { Text("解除", fontSize = 13.sp) }
                 TextButton(onClick = onEdit) { Text("设置", fontSize = 13.sp) }
             }
         }

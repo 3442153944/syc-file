@@ -10,6 +10,11 @@ use super::super::{
 use super::Planner;
 
 impl Planner {
+    #[cfg(test)]
+    pub(crate) fn test_slow_threshold_ms(&self, seq: u64) -> u64 {
+        (self.inflight[&seq].slow_after * 1000.0).ceil() as u64
+    }
+
     /// 依据当前已知样本重算每节点有效带宽/窗口/上限，并做出池判定。
     pub(super) fn recompute_windows(&mut self) {
         let main_id = self.main_id();
@@ -67,8 +72,9 @@ impl Planner {
             // 窗口上限按「该链路约 1.5 秒的段长」折算，避免 32×8MiB 打爆内存。
             let bps = n.eff_bps.max(n.bps.unwrap_or(0.0));
             let part_est = (bps * PART_TARGET_SECONDS).clamp(MIN_PART as f64, MAX_PART as f64);
-            let window_cap = ((MEM_BUDGET_PER_NODE as f64 / part_est) as usize)
-                .clamp(1, MAX_PER_NODE_CONCURRENCY);
+            let size = n.part_bytes.unwrap_or(part_est as u64);
+            let window_cap =
+                ((MEM_BUDGET_PER_NODE / size) as usize).clamp(1, MAX_PER_NODE_CONCURRENCY);
             n.apply_capacity(window_cap);
         }
 
@@ -80,45 +86,117 @@ impl Planner {
         }
     }
 
-    /// 成功段：更新 EMA，弱链路按实测聚合吞吐抬升带宽估计，然后尝试加窗。
-    pub(super) fn note_success(&mut self, node_id: &str, bytes: u64, elapsed_ms: u64) {
-        let bps = bytes as f64 / Duration::from_millis(elapsed_ms.max(1)).as_secs_f64();
-        let mut lifted = false;
-        if let Some(n) = self.node_mut(node_id) {
+    /// 仅用完整段调节段长。迟到的小段和尾片不能反复放大或压低当前档位。
+    pub(super) fn note_success(
+        &mut self,
+        node_id: &str,
+        bytes: u64,
+        elapsed_ms: u64,
+        slow_after: f64,
+        sent_window: usize,
+    ) {
+        let now = Instant::now();
+        let room = self.room(now);
+        let active = 1 + self.inflight.values().filter(|p| p.node == node_id).count();
+        let Some(n) = self.node_mut(node_id) else {
+            return;
+        };
+        if n.policy.asleep(now) || bytes < MIN_PART || n.degraded(now) || n.window == 0 {
+            return;
+        }
+        let seconds = elapsed_ms.max(1) as f64 / 1000.0;
+        let rate = bytes as f64 / seconds;
+        let stable = n
+            .ema_bps
+            .is_some_and(|old| rate >= old * 0.8 && rate <= old * 1.25);
+        n.ema_bps = Some(n.ema_bps.map_or(rate, |old| 0.7 * old + 0.3 * rate));
+        let size = n.part_bytes.unwrap_or(bytes);
+        if bytes != size {
+            return;
+        }
+        n.part_bytes = Some(size);
+        let aggregate = rate * active.min(n.window) as f64;
+        let old = n.bps.unwrap_or(aggregate);
+        n.bps = Some(old * 0.7 + aggregate * 0.3);
+        n.weak = false;
+        // 同档成功片一次轻微迟到不能直接把整条链路的在途字节预算减半。
+        if seconds <= slow_after {
+            n.late_streak = 0;
+        }
+        if seconds > slow_after {
+            n.streak = 0;
+            n.late_streak = n.late_streak.saturating_add(1);
+            if size >= 1 << 20 && n.window >= 3 && seconds < slow_after * 1.5 && n.late_streak < 2 {
+                self.recompute_windows();
+                return;
+            }
+            n.late_streak = 0;
+            n.part_bytes = Some((size / 2).max(MIN_PART));
+            if seconds >= slow_after * 1.5
+                && n.last_adjust.map_or(true, |at| {
+                    now.duration_since(at) >= Duration::from_millis(INCREASE_COOLDOWN_MS)
+                })
+            {
+                n.window = (n.window / 2).max(1);
+                n.last_adjust = Some(now);
+            }
+        } else if size >= 4 << 20 && sent_window != n.window {
+            // 旧窗口的回执可更新速率和触发降档，但不能给新窗口累计扩容样本。
+            self.recompute_windows();
+            return;
+        } else if seconds <= 1.1
+            // 计入下一次加窗和提前补发的一个槽。4 MiB 片可稳定试到五路，
+            // 8 MiB 保留原先的三路试探；超过此范围仍需满足快速完成条件。
+            || (size >= 4 << 20 && stable && seconds <= 1.65
+                && (n.window < 3 || size * (n.window as u64 + 2) <= 24 << 20))
+            || (stable
+                && n.window == 1
+                && n.rtt.is_some_and(|rtt| rtt <= Duration::from_millis(120))
+                && seconds <= 2.5)
+        {
+            // 低延迟单流稳定但受限时，仅试探第二路；后续仍按常规速度门槛加窗。
+            if n.streak == 0 || seconds > 0.65 {
+                n.fast_streak = 0;
+            }
+            if seconds <= 0.65 {
+                n.fast_streak += 1;
+            }
             n.streak += 1;
-            n.ema_bps = Some(match n.ema_bps {
-                Some(e) => 0.7 * e + 0.3 * bps,
-                None => bps,
-            });
-            // 只有下界样本 / 没测出样本的链路：用「段速度×并发」自校准。
-            let needs_calibration = n.weak || n.bps.is_none();
-            if n.window >= 2 && needs_calibration {
-                let aggregate = bps * n.window as f64;
-                let known = n.bps.unwrap_or(0.0);
-                if aggregate > known * 1.5 {
-                    n.bps = Some(aggregate);
-                    n.eff_bps = n.eff_bps.max(aggregate);
-                    lifted = true;
+            // 多路大分片翻倍前，在当前窗口验证两轮；未满两轮仍可按原策略逐路加窗。
+            let rounds = if size >= 4 << 20 && n.window >= 3 {
+                2
+            } else {
+                1
+            };
+            if size < MAX_PART && n.fast_streak >= rounds * n.window as u32 {
+                let next = (size * 2).min(MAX_PART);
+                if next < 4 << 20 || (next - size) * n.window as u64 <= room {
+                    n.part_bytes = Some(next);
+                    n.streak = 0;
+                    if next >= 4 << 20 {
+                        self.coord.grew(now);
+                    }
                 }
             }
+        } else {
+            n.streak = 0;
         }
-        if lifted {
-            self.recompute_windows();
-        }
+        self.recompute_windows();
         self.maybe_increase_window(node_id);
     }
 
-    /// 拥塞类失败：按冷却减半窗口（数据错误不算拥塞）。
     pub(super) fn note_congestion(&mut self, node_id: &str) {
         let now = Instant::now();
         let cooldown = self.adjust_cooldown;
         if let Some(n) = self.node_mut(node_id) {
             n.streak = 0;
+            n.late_streak = 0;
             let cooldown_ok = n
                 .last_adjust
                 .map(|t| now.duration_since(t) >= cooldown)
                 .unwrap_or(true);
             if cooldown_ok {
+                n.part_bytes = n.part_bytes.map(|b| (b / 2).max(MIN_PART));
                 n.window = (n.window / 2).max(1);
                 n.last_adjust = Some(now);
             }
@@ -133,14 +211,20 @@ impl Planner {
         }
     }
 
-    /// 加窗：每段成功即可 +1（冷却 300ms），上限 `grow_cap`。
+    /// 加窗：连续快速完成后试探更多并发，上限 `grow_cap`。
     fn maybe_increase_window(&mut self, node_id: &str) {
         let now = Instant::now();
-        let cooldown = Duration::from_millis(INCREASE_COOLDOWN_MS);
+        let room = self.room(now);
         let Some(n) = self.node_mut(node_id) else {
             return;
         };
-        if n.window == 0 || n.window >= n.grow_cap || n.degraded(now) {
+        // 多路传输时，给新请求留出一轮反馈时间再试探加窗。
+        let cooldown = if n.window >= 4 && n.part_bytes.unwrap_or_default() >= 1 << 20 {
+            Duration::from_secs(3)
+        } else {
+            Duration::from_millis(INCREASE_COOLDOWN_MS)
+        };
+        if n.streak < (2 * n.window) as u32 || n.window >= n.grow_cap || !n.in_service(now) {
             return;
         }
         if n.last_adjust
@@ -149,8 +233,15 @@ impl Planner {
         {
             return;
         }
-        n.window += 1;
+        let size = n.part_bytes.unwrap_or(MIN_PART);
+        if size >= 1 << 20 && size > room {
+            return;
+        }
+        n.window = n.window + 1;
         n.streak = 0;
         n.last_adjust = Some(now);
+        if size >= 1 << 20 {
+            self.coord.grew(now);
+        }
     }
 }

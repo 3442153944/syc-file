@@ -1,0 +1,37 @@
+import { Theme, Card } from "@ui/theme.slint";
+import { ScrollView } from "std-widgets.slint";
+
+// 提示靠近光标，在表格底部自动向上展开。超长字段可在气泡内纵向滚动。
+export component TableDetail inherits Card {
+    in property <string> text;
+    in property <length> available-width;
+    in property <length> available-height;
+    in-out property <length> anchor-x;
+    in-out property <length> anchor-y;
+    out property <bool> hovered: hit.has-hover;
+    private property <length> pad: Theme.rpx(8);
+    width: max(Theme.line, min(max(Theme.rpx(64), measure.preferred-width + 4 * pad),
+        min(Theme.rpx(360), available-width - 2 * pad)));
+    height: max(Theme.line, min(body.preferred-height + 2 * pad,
+        min(Theme.rpx(240), max(anchor-y, available-height - anchor-y) - 2 * pad)));
+    x: clamp(anchor-x - pad, pad, available-width - self.width - pad);
+    y: anchor-y + self.height + 2 * pad <= available-height ? anchor-y + pad : anchor-y - self.height - pad;
+    drop-shadow-blur: Theme.rpx(10);
+    drop-shadow-color: Theme.shadow;
+    changed text => { scroll.content-y = 0; }
+    measure := Text { visible: false; text: root.text; font-size: Theme.rpx(14); }
+    hit := TouchArea {
+        scroll := ScrollView {
+            horizontal-scrollbar-policy: always-off;
+            content-width: self.visible-width;
+            content-height: body.preferred-height + 2 * root.pad;
+            body := Text {
+                x: root.pad; y: root.pad;
+                width: max(Theme.line, root.width - 4 * root.pad);
+                height: self.preferred-height;
+                text: root.text; color: Theme.text; font-size: Theme.rpx(14);
+                wrap: char-wrap;
+            }
+        }
+    }
+}

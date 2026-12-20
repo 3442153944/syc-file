@@ -1,6 +1,8 @@
 package com.sunyuanling.filesync.network
 
 import android.content.Context
+import com.sunyuanling.filesync.core.BackendState
+import org.json.JSONObject
 import com.sunyuanling.filesync.AppConfig
 import com.sunyuanling.filesync.share.normalizeShareBase
 import kotlinx.coroutines.*
@@ -23,7 +25,13 @@ object NodeFailover {
         .followRedirects(false).build()
     private val state = MutableStateFlow(State())
     val status = state.asStateFlow()
-    private var preferences: android.content.SharedPreferences? = null
+    @Volatile private var preferences: Map<String,String>? = null
+    @Synchronized
+    private fun remember(key: String, value: String) {
+        if (preferences?.get(key) == value) return
+        BackendState.call("network_set",JSONObject().put("name",key).put("value",value))
+        preferences = preferences.orEmpty() + (key to value)
+    }
     @Volatile private var selected: Pair<String, String>? = null
     private val selectionMutex = Mutex()
     private var appContext: Context? = null
@@ -47,22 +55,23 @@ object NodeFailover {
         scope.launch { checkNow() }
     }
     var enabled: Boolean
-        get() = preferences?.getBoolean("enabled", true) ?: true
-        set(value) { preferences?.edit()?.putBoolean("enabled", value)?.apply(); scope.launch { checkNow() } }
+        get() = preferences?.get("enabled")?.toBooleanStrictOrNull() ?: true
+        set(value) { remember("enabled",value.toString()); scope.launch { checkNow() } }
     var backups: String
-        get() = preferences?.getString("backups", "") ?: ""
+        get() = preferences?.get("backups") ?: ""
         set(value) {
             val normalized = value.lineSequence().filter { it.isNotBlank() }.map(::normalizeShareBase).distinct().toList()
             require(normalized.size <= 8) { "最多设置 8 个备用入口" }
-            preferences?.edit()?.putString("backups", normalized.joinToString("\n"))?.apply()
+            remember("backups",normalized.joinToString("\n"))
         }
 
     fun init(context: Context) {
         if (preferences != null) return
-        preferences = context.applicationContext.getSharedPreferences("node_failover", Context.MODE_PRIVATE)
+        val state = BackendState.call("network")
+        preferences = state.keys().asSequence().associateWith { state.getString(it) }
         appContext = context.applicationContext
         val configured = AppConfig.getConfiguredBaseUrl()
-        preferences?.getString("selected:$configured", null)?.let { selected = configured to it }
+        preferences?.get("selected:$configured")?.let { selected = configured to it }
         val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
         connectivity.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: android.net.Network) { scope.launch { checkNow() } }
@@ -79,7 +88,7 @@ object NodeFailover {
     private fun activate(configured: String, url: String) {
         val previous = effective(configured)
         selected = configured to url
-        preferences?.edit()?.putString("selected:$configured", url)?.apply()
+        remember("selected:$configured",url)
         if (previous != url) appContext?.let {
             com.example.filesync.data.sync.WebSocketManager.onEndpointChanged(it)
         }
@@ -112,9 +121,9 @@ object NodeFailover {
             val activeHealthy = streaks.firstOrNull { it.id == active }?.reachable == true
             val key = "backend:$configured"
             reports.firstOrNull { it.id == configured && it.reachable }?.let {
-                preferences?.edit()?.putString(key, it.backend)?.apply()
+                remember(key,it.backend)
             }
-            val expected = preferences?.getString(key, null).orEmpty()
+            val expected = preferences?.get(key).orEmpty()
             // Kotlin 只提交探测结果；健康入口保留、同后端校验和延迟排序全部交给 Rust。
             val now = System.currentTimeMillis()
             if (requested != null) {

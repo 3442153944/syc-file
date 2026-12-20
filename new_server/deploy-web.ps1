@@ -5,10 +5,10 @@
 .USAGE
   powershell -NoProfile -File new_server\deploy-web.ps1 -Build
   powershell -NoProfile -File new_server\deploy-web.ps1 -DistDir D:\some\dist
-  powershell -NoProfile -File new_server\deploy-web.ps1 -WebRoot E:\tmp\webtest -DistDir filesync-desktop\dist
+  powershell -NoProfile -File new_server\deploy-web.ps1 -WebRoot E:\tmp\webtest -DistDir web-view\dist
 
 .NOTES
-  默认从 filesync-desktop\dist 部署；-Build 会先在 filesync-desktop 里执行 pnpm build。
+  默认从 web-view\dist 部署；-Build 会先在 web-view 里执行 pnpm build。
   部署前把现有 web 目录整体备份到 E:\fileSynchronization\backup\web-<时间戳>；失败自动回滚。
 #>
 [CmdletBinding()]
@@ -43,12 +43,12 @@ $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
 # ── 1. 构建（可选）──────────────────────────────────────────
 if ($Build) {
     Step '构建前端 (pnpm build)'
-    $desktop = Join-Path $Repo 'filesync-desktop'
-    if (-not (Test-Path (Join-Path $desktop 'package.json'))) { Die "找不到前端项目: $desktop" }
+    $webView = Join-Path $Repo 'web-view'
+    if (-not (Test-Path (Join-Path $webView 'package.json'))) { Die "找不到前端项目: $webView" }
     $pnpm = Get-Command pnpm.cmd -ErrorAction SilentlyContinue
     if (-not $pnpm) { $pnpm = Get-Command pnpm -ErrorAction SilentlyContinue }
     if (-not $pnpm) { Die '找不到 pnpm（先安装 Node.js + pnpm）' }
-    Push-Location $desktop
+    Push-Location $webView
     try {
         & $pnpm.Source build
         if ($LASTEXITCODE -ne 0) { Die "pnpm build 失败 ($LASTEXITCODE)" }
@@ -59,7 +59,7 @@ if ($Build) {
 # ── 2. 定位构建产物 ─────────────────────────────────────────
 Step '定位构建产物'
 if (-not $DistDir) {
-    foreach ($cand in @((Join-Path $Repo 'filesync-desktop\dist'), (Join-Path $Repo 'web\dist'))) {
+    foreach ($cand in @((Join-Path $Repo 'web-view\dist'), (Join-Path $Repo 'web\dist'))) {
         if (Test-Path (Join-Path $cand 'index.html')) { $DistDir = $cand; break }
     }
 }

@@ -81,8 +81,7 @@ class QuickShareOverlayDeviceTest {
             QuickShareController.autoCopy = oldCopy
             QuickShareService.hideOverlay(context)
             created?.let { task ->
-                task.result?.let { link -> ShareTransport(task.base, Request.getToken() ?: error("未登录"), Request.deviceId())
-                    .post("/file/share-link/revoke", buildJsonObject { put("share_code", link.share_code) }) }
+                task.result?.let { link -> ShareTransport.revoke(link.share_code) }
                 QuickShareController.remove(task.id)
             }
         }

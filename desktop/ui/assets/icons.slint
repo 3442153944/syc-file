@@ -1,0 +1,22 @@
+// 复用旧桌面端 @vicons/fa 的 Font Awesome Free 图形，去除 Vue 包装后随 Slint 编译。
+// 来源 https://github.com/FortAwesome/Font-Awesome ，许可 https://creativecommons.org/licenses/by/4.0/
+// 页面只引用业务名称，颜色由使用位置的主题决定。
+export global Icons {
+    out property <image> menu: @image-url("@ui/assets/fa/Bars.svg");
+    out property <image> settings: @image-url("@ui/assets/fa/Cog.svg");
+    out property <image> transfer: @image-url("@ui/assets/fa/Copy.svg");
+    out property <image> system: @image-url("@ui/assets/fa/Adjust.svg");
+    out property <image> sun: @image-url("@ui/assets/fa/Sun.svg");
+    out property <image> moon: @image-url("@ui/assets/fa/Moon.svg");
+    out property <image> eye: @image-url("@ui/assets/fa/Eye.svg");
+    out property <image> eye-slash: @image-url("@ui/assets/fa/EyeSlash.svg");
+    out property <image> close: @image-url("@ui/assets/fa/Times.svg");
+    out property <image> storage: @image-url("@ui/assets/fa/Hdd.svg");
+    out property <image> devices: @image-url("@ui/assets/fa/Desktop.svg");
+    out property <image> sync: @image-url("@ui/assets/fa/Sync.svg");
+    out property <image> done: @image-url("@ui/assets/fa/CheckCircle.svg");
+    out property <image> check: @image-url("@ui/assets/fa/Check.svg");
+    out property <image> share: @image-url("@ui/assets/fa/ShareAlt.svg");
+    out property <image> upload: @image-url("@ui/assets/fa/Upload.svg");
+    out property <image> next: @image-url("@ui/assets/fa/ChevronRight.svg");
+}

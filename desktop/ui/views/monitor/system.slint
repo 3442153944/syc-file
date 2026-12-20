@@ -1,0 +1,129 @@
+import { Theme, Card } from "@ui/theme.slint";
+import { SystemBridge as S } from "@ui/views/monitor/system-bridge.slint";
+
+import { YlProgress } from "@ui/components/yl-progress.slint";
+
+component SectionTitle inherits Text {
+    height: Theme.rpx(24);
+    font-size: Theme.rpx(16);
+    color: Theme.text;
+    horizontal-alignment: left;
+    vertical-alignment: center;
+}
+
+component Note inherits Text {
+    height: Theme.rpx(19);
+    color: Theme.muted;
+    font-size: Theme.rpx(13);
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// CPU 与内存共用标题、进度和说明行，多余空间只留在底部。
+component ResourceCard inherits Card {
+    in property <bool> cpu;
+    private property <int> cols: max(1, floor((root.width - Theme.rpx(32)) / Theme.rpx(18)));
+    private property <int> rows: ceil(S.cores.length / root.cols);
+    height: Theme.rpx(150) + root.rows * Theme.rpx(44);
+    VerticalLayout {
+        padding: Theme.rpx(16);
+        spacing: Theme.rpx(8);
+        alignment: start;
+        SectionTitle { text: root.cpu ? "CPU" : "内存"; }
+        YlProgress { percent: root.cpu ? S.cpu-usage : S.memory-usage; indicator: true; }
+        Note { text: root.cpu ? S.cpu : S.memory; }
+        if root.cpu && root.rows > 0 : Rectangle {
+            height: root.rows * Theme.rpx(44);
+            for value[i] in S.cores : Rectangle {
+                x: mod(i, root.cols) * Theme.rpx(18);
+                y: floor(i / root.cols) * Theme.rpx(44);
+                height: Theme.rpx(40);
+                width: Theme.rpx(10);
+                border-radius: Theme.rpx(2);
+                background: Theme.border;
+                Rectangle {
+                    height: max(Theme.line, parent.height * value / 100);
+                    y: parent.height - self.height;
+                    background: value >= 90 ? Theme.danger : value >= 70 ? Theme.warning : Theme.primary;
+                    border-radius: min(Theme.rpx(2), self.height / 2);
+                }
+            }
+        }
+        Note { text: root.cpu ? S.load : S.swap; }
+    }
+}
+
+export component SystemOverview inherits Rectangle {
+    private property <bool> narrow: root.width < Theme.rpx(700);
+    private property <length> gap: Theme.rpx(12);
+    private property <length> half: root.narrow ? root.width : (root.width - root.gap) / 2;
+    private property <length> top: Theme.rpx(44);
+    height: S.host.length == 0 ? root.top : disks.y + disks.height;
+    Timer {
+        interval: 5s;
+        running: !S.busy;
+        triggered => { S.sample(); }
+    }
+    HorizontalLayout {
+        height: Theme.rpx(32);
+        y: 0;
+        Text { text: "系统状态"; color: Theme.text; font-size: Theme.rpx(21); font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+        Note {
+            text: S.status != "" ? S.status : S.live ? "实时" : S.busy ? "更新中…" : "每 5 秒更新";
+            color: S.status != "" ? Theme.warning : Theme.primary;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    cpu := ResourceCard {
+        cpu: true;
+        visible: S.host.length > 0;
+        x: 0; y: root.top;
+        width: root.half;
+    }
+    memory := ResourceCard {
+        visible: S.host.length > 0;
+        x: root.narrow ? 0 : root.half + root.gap;
+        y: root.narrow ? cpu.y + cpu.height + root.gap : cpu.y;
+        width: root.half;
+    }
+    host := Card {
+        visible: S.host.length > 0;
+        y: max(cpu.y + cpu.height, memory.y + memory.height) + root.gap;
+        height: Theme.rpx(root.narrow ? 262 : 178);
+        private property <int> cols: root.narrow ? 2 : 4;
+        SectionTitle { text: "主机"; x: Theme.rpx(16); y: self.x; width: parent.width - 2 * self.x; }
+        for value[i] in S.host : Rectangle {
+            width: (parent.width - Theme.rpx(32)) / host.cols;
+            x: Theme.rpx(16) + mod(i, host.cols) * self.width;
+            height: (parent.height - Theme.rpx(58)) / (4 / host.cols);
+            y: Theme.rpx(48) + floor(i / host.cols) * self.height;
+            Note {
+                x: 0; y: 0; width: parent.width - Theme.rpx(8);
+                text: ["主机名", "系统", "运行时长", "进程数"][i];
+                horizontal-alignment: left;
+            }
+            Text {
+                x: 0; y: Theme.rpx(24); width: parent.width - Theme.rpx(8); height: parent.height - self.y;
+                text: value; font-size: Theme.rpx(root.narrow ? 16 : 21); color: Theme.text;
+                wrap: word-wrap; overflow: elide; horizontal-alignment: left; vertical-alignment: TextVerticalAlignment.top;
+            }
+        }
+    }
+    disks := Card {
+        visible: S.host.length > 0;
+        y: host.y + host.height + root.gap;
+        height: Theme.rpx(56) + max(1, S.volumes.length) * Theme.rpx(54);
+        SectionTitle { text: "磁盘"; x: Theme.rpx(16); y: self.x; width: parent.width - 2 * self.x; }
+        if S.volumes.length == 0 : Note { text: "无磁盘信息"; horizontal-alignment: center; }
+        for volume[i] in S.volumes : VerticalLayout {
+            x: Theme.rpx(16); width: parent.width - 2 * self.x;
+            y: Theme.rpx(48) + i * Theme.rpx(54); height: Theme.rpx(36);
+            HorizontalLayout {
+                Note { text: volume.title; color: Theme.text; horizontal-stretch: 1; }
+                Note { text: volume.capacity; horizontal-alignment: right; }
+                Note { text: round(volume.percent) + "%"; width: Theme.rpx(48); horizontal-alignment: right; color: Theme.text; }
+            }
+            YlProgress { percent: volume.percent; }
+        }
+    }
+}

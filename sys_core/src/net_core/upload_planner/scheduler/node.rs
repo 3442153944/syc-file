@@ -11,6 +11,7 @@ use crate::net_core::upload_planner::{
 };
 
 pub(super) struct NodeRuntime {
+    pub(super) policy: super::coordination::LinkPolicy,
     pub(super) cfg: PlannerNodeConfig,
     /// 本次会话实测（探针）或新鲜持久化样本。
     pub(super) rtt: Option<Duration>,
@@ -37,6 +38,10 @@ pub(super) struct NodeRuntime {
     /// 按实测带宽收敛的加窗上限。
     pub(super) grow_cap: usize,
     pub(super) deficit: f64,
+    /// 由完整分片的实际耗时调节，独立于启动探针。
+    pub(super) part_bytes: Option<u64>,
+    pub(super) fast_streak: u32,
+    pub(super) late_streak: u8,
     pub(super) streak: u32,
     pub(super) last_adjust: Option<Instant>,
     /// 慢段后的退避截止时刻：期间不派新段，但保留在池里。
@@ -54,6 +59,7 @@ pub(super) struct NodeRuntime {
 impl NodeRuntime {
     pub(super) fn new(cfg: PlannerNodeConfig, fresh: Option<&PersistedNodeState>) -> Self {
         Self {
+            policy: Default::default(),
             cfg,
             rtt: fresh.map(|s| Duration::from_secs_f64(s.rtt_ms / 1000.0)),
             bps: fresh.map(|s| s.bps),
@@ -69,6 +75,9 @@ impl NodeRuntime {
             window_cap: 1,
             grow_cap: 1,
             deficit: 0.0,
+            part_bytes: None,
+            fast_streak: 0,
+            late_streak: 0,
             streak: 0,
             last_adjust: None,
             degraded_until: None,
@@ -102,7 +111,7 @@ impl NodeRuntime {
     }
 
     pub(super) fn in_service(&self, now: Instant) -> bool {
-        self.in_pool() && !self.degraded(now)
+        self.in_pool() && !self.degraded(now) && !self.policy.asleep(now)
     }
 
     /// 下一次吞吐探针的字节数：未知链路先用小样本，够快再补大样本。
@@ -115,11 +124,14 @@ impl NodeRuntime {
 
     /// 断链：退出池、记下重连时刻。样本保留（用于画像/日志），但不再参与权重。
     pub(super) fn mark_unavailable(&mut self, now: Instant) {
+        self.part_bytes = None;
+        self.ema_bps = None;
         self.transfer_dead = true;
         self.window = 0;
         self.window_initialized = false;
         self.eff_bps = 0.0;
         self.streak = 0;
+        self.late_streak = 0;
         self.degraded_until = None;
         self.schedule_rejoin(now);
     }
@@ -128,6 +140,8 @@ impl NodeRuntime {
     pub(super) fn mark_slow(&mut self, now: Instant, part: u64, elapsed_ms: u64) {
         self.window = (self.window / 2).max(1);
         self.streak = 0;
+        self.late_streak = 0;
+        self.part_bytes = Some((part / 2).max(super::super::MIN_PART));
         self.last_adjust = Some(now);
         self.degraded_until = Some(now + Duration::from_millis(SLOW_COOLDOWN_MS));
         let observed = part as f64 / (elapsed_ms.max(1) as f64 / 1000.0);
@@ -155,6 +169,7 @@ impl NodeRuntime {
     /// 减窗不会被下一次样本刷新悄悄抬回去。副节点「连通但还没测出吞吐」不能提前入池。
     pub(super) fn apply_capacity(&mut self, window_cap: usize) {
         self.window_cap = window_cap;
+        self.window = self.window.min(window_cap);
         let bps = self.eff_bps.max(self.bps.unwrap_or(0.0));
         self.grow_cap = growth_cap(bps, window_cap);
         if bps <= 0.0 || self.window_initialized {

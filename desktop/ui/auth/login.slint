@@ -1,0 +1,59 @@
+import { AuthForm } from "@ui/auth/components/form.slint";
+import { AuthField } from "@ui/auth/components/field.slint";
+import { YlCheckbox } from "@ui/components/yl-checkbox.slint";
+import { Theme } from "@ui/theme.slint";
+
+export global LoginPrefs {
+    in property <bool> supported;
+    in-out property <string> password;
+    in-out property <bool> remember;
+    in-out property <bool> automatic;
+    callback forget();
+    callback disable-auto();
+}
+
+export component LoginForm inherits AuthForm {
+    title: "登录";
+    clear-fields => { password.reset(); }
+    confirm => {
+        root.send(password.text, "");
+    }
+
+    account := AuthField {
+        label: "用户名"; hint: "请输入用户名";
+        text <=> root.username; enabled: !root.busy;
+        edited => { password.reset(); }
+        accepted => { password.focus(); }
+    }
+    Rectangle { vertical-stretch: 22; }
+    password := AuthField {
+        label: "密码"; hint: "请输入密码";
+        secret: true; enabled: !root.busy;
+        text <=> LoginPrefs.password;
+        accepted => { root.confirm(); }
+    }
+    if LoginPrefs.supported : VerticalLayout {
+        padding-top: Theme.rpx(12);
+        HorizontalLayout {
+            spacing: Theme.rpx(12);
+            YlCheckbox {
+                text: "记住账号密码"; enabled: !root.busy;
+                checked <=> LoginPrefs.remember;
+                toggled(value) => {
+                    if !value {
+                        LoginPrefs.automatic = false;
+                        LoginPrefs.forget();
+                    }
+                }
+            }
+            YlCheckbox {
+                text: "自动登录"; enabled: !root.busy;
+                checked <=> LoginPrefs.automatic;
+                toggled(value) => {
+                    if value { LoginPrefs.remember = true; }
+                    else { LoginPrefs.disable-auto(); }
+                }
+            }
+        }
+    }
+}

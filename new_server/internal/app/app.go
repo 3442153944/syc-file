@@ -39,6 +39,7 @@ import (
 	"syc-file/internal/middleware"
 	"syc-file/internal/model"
 	"syc-file/internal/monitor"
+	"syc-file/internal/pairing"
 	"syc-file/internal/supervisor"
 	syncengine "syc-file/internal/sync"
 	"syc-file/internal/system"
@@ -70,6 +71,7 @@ type App struct {
 	syncEngine *syncengine.Engine
 	supervisor *supervisor.Supervisor
 	localAPI   *localapi.Server
+	pairing    *pairing.Manager
 	// stopConfigWatch 停止 config.yaml 的热重载监听（Stop 时调用）。
 	stopConfigWatch func()
 
@@ -221,6 +223,12 @@ func (a *App) Init() error {
 		return fmt.Errorf("JWT 密钥初始化失败: %w", err)
 	}
 
+	manager, pairErr := pairing.New(db)
+	if pairErr != nil {
+		return fmt.Errorf("设备配对初始化失败: %w", pairErr)
+	}
+	a.pairing = manager
+	token.SetPairingCheck(manager.Active)
 	// 建立缓存连接
 	var redisClient *redis.Client
 	if err := database.Retry("Redis", startupWaitTimeout, func() error {
@@ -238,6 +246,13 @@ func (a *App) Init() error {
 
 	// 初始化 ws
 	ws.InitWS(db)
+	manager.OnRevoke = func(uid uint, session string) {
+		for _, conn := range ws.GetHub().GetUserConnections(uid) {
+			if grant, ok := conn.GetMetadata("pairing"); ok && grant == session {
+				conn.Close()
+			}
+		}
+	}
 
 	// 初始化监控推送器（注册 WS monitor 处理器）
 	monitor.InitBroadcaster()
@@ -310,6 +325,7 @@ func (a *App) Init() error {
 	// 服务器侧的 wg peer 由后端按会话有效性自己维护（见 internal/vpn/reconciler.go）
 	vpn.StartServerReconciler(db)
 
+	a.pairing.Register(r.Group("/v1"))
 	handler.RegisterRouters(r, db, redisClient, a.syncEngine)
 
 	// 5. 托管外部进程（内网穿透 frpc × 2 + 动态域名 ddns-go）
@@ -482,7 +498,8 @@ func (a *App) SyncLogger() {
 }
 
 // DB / Redis 暴露给状态采集与本包内部使用。
-func (a *App) DB() *gorm.DB { return a.db }
+func (a *App) Pairing(action, id string) (any, error) { return a.pairing.Console(action, id) }
+func (a *App) DB() *gorm.DB                           { return a.db }
 
 // Redis 返回已连接的 Redis 客户端。
 func (a *App) Redis() *redis.Client { return a.redis }

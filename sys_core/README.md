@@ -34,7 +34,7 @@ write-through 让 accept 的返回即代表“数据已落盘”：写失败直�
 
 ## 使用与产物
 
-桌面 `filesync-desktop/src-tauri/Cargo.toml` 直接依赖 `sys_core` 并启用 `upload`；`chunked_uploader.rs` 保留原调用接口，只实现宿主适配。
+Slint 桌面端 `desktop/` 与旧 Tauri 宿主 `web-view/src-tauri/` 共用 `client_core::api`，启用 `client_core` 时包含 `upload`；`chunked_uploader.rs` 保留原调用接口，只实现宿主适配。
 
 Android `Android/sync_core_jni` 依赖同一核心。`SysUpload.kt` 只泵送 HTTP/进度/会话/持久化事件，`ChunkedUploader.kt` 是平台门面和节点注册表。缺失或过旧的上传 JNI 产物会明确报错，不再回退另一份 Kotlin 上传循环。现有 `SyncCore` 的哈希 JNI 入口与其他业务中的 Java 流式哈希兼容调用仍保留。
 
@@ -44,7 +44,7 @@ HarmonyOS `harmony/products/sunyuanling/build.ps1` 分别为三个 OHOS target �
 # 测试共享内核（文件、C ABI、调度、执行桥及 mesh plan）
 cargo test --manifest-path sys_core/Cargo.toml --features upload --offline
 # 桌面检查，需满足当前 Tauri 依赖的工具链要求
-cargo +1.90.0 check --manifest-path filesync-desktop/src-tauri/Cargo.toml --offline
+cargo +1.90.0 check --manifest-path web-view/src-tauri/Cargo.toml --offline
 # Windows Android 完整构建（自动处理 Java UDS 临时目录）
 .\Android\gradle-local.ps1 :app:assembleDebug --offline --console=plain --no-daemon
 # Android：从 Android/sync_core_jni 执行，需配置 NDK 与 cargo-ndk

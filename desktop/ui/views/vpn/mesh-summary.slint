@@ -1,0 +1,51 @@
+import { Theme, Card } from "@ui/theme.slint";
+import { Icons } from "@ui/assets/icons.slint";
+import { PanelsBridge as B } from "@ui/panels/bridge.slint";
+
+// 服务端与终端分别计数，在线和受限是两个独立维度。
+component Metric inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <color> ink: Theme.text;
+    horizontal-stretch: 1;
+    spacing: Theme.rpx(12);
+    Rectangle { width: Theme.line; background: Theme.border; }
+    VerticalLayout {
+        spacing: Theme.rpx(4);
+        Text { text: root.label; color: Theme.muted; font-size: Theme.rpx(13); }
+        Text { text: root.value; color: root.ink; font-weight: 600; font-size: Theme.rpx(21); overflow: elide; }
+    }
+}
+
+export component MeshSummary inherits Card {
+    private property <bool> compact: self.width < Theme.rpx(690);
+    height: Theme.rpx(root.compact ? 146 : 90);
+    min-width: 0;
+    address := HorizontalLayout {
+        x: Theme.rpx(16); y: Theme.rpx(16);
+        width: root.compact ? parent.width - 2 * self.x : min(parent.width * 0.35, Theme.rpx(320));
+        height: Theme.rpx(54);
+        spacing: Theme.rpx(12);
+        Rectangle {
+            width: Theme.rpx(44); height: self.width;
+            y: (address.height - self.height) / 2;
+            border-radius: Theme.rpx(12); background: Theme.soft;
+            Image { source: Icons.devices; colorize: Theme.primary; width: Theme.rpx(22); height: self.width; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            Text { text: "组网服务地址"; color: Theme.muted; font-size: Theme.rpx(13); }
+            Text { text: B.metrics[0]; color: Theme.text; font-size: Theme.rpx(19); font-weight: 600; overflow: elide; }
+        }
+    }
+    HorizontalLayout {
+        x: root.compact ? address.x : address.x + address.width;
+        y: root.compact ? address.y + address.height + Theme.rpx(8) : address.y;
+        width: parent.width - self.x - Theme.rpx(12);
+        height: address.height;
+        Metric { label: "设备"; value: B.metrics[1]; }
+        Metric { label: "在线"; value: B.metrics[2]; ink: Theme.primary; }
+        Metric { label: "离线"; value: B.metrics[3]; ink: Theme.muted; }
+        Metric { label: "受限"; value: B.metrics[4]; ink: B.metrics[4] == "0" ? Theme.text : Theme.warning; }
+    }
+}

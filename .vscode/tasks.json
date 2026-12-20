@@ -16,7 +16,7 @@
             "type": "shell",
             "command": "pnpm tauri build --bundles deb",
             "options": {
-                "cwd": "${workspaceFolder}/filesync-desktop"
+                "cwd": "${workspaceFolder}/web-view"
             },
             "group": "build",
             "problemMatcher": []

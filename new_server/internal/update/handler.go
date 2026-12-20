@@ -1,7 +1,9 @@
 package update
 
 import (
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -41,8 +43,12 @@ func (h *APIHandler) Check(c *gin.Context) {
 	var rel model.AppRelease
 	err := releaseQuery(h.db, platform, c.Query("arch"), c.Query("bundle_type")).Where("enabled = ?", true).
 		Order("version_code desc").First(&rel).Error
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		jsonOK(c, gin.H{"has_update": false})
+		return
+	}
+	if err != nil {
+		jsonErr(c, 500, "查询更新失败")
 		return
 	}
 	if rel.VersionCode <= versionCode {
@@ -74,7 +80,7 @@ func (h *APIHandler) ListReleases(c *gin.Context) {
 	if _, ok := requireAdmin(c); !ok {
 		return
 	}
-	q := h.db.Model(&model.AppRelease{})
+	q := supportedReleases(h.db.Model(&model.AppRelease{}))
 	if platform := c.Query("platform"); platform != "" {
 		q = q.Where("platform = ?", platform)
 	}
@@ -118,7 +124,7 @@ func (h *APIHandler) Publish(c *gin.Context) {
 		req.Platform = "android"
 	}
 	req.Signature = strings.TrimSpace(req.Signature)
-	code, err := validateTarget(req.Platform, req.Arch, req.BundleType, req.VersionName, req.Signature, req.FileName)
+	code, err := validateTarget(req.Platform, req.Arch, req.BundleType, req.VersionName, req.FileName)
 	if err != nil {
 		jsonErr(c, 400, err.Error())
 		return
@@ -126,6 +132,17 @@ func (h *APIHandler) Publish(c *gin.Context) {
 	if req.Platform != "android" && code != req.VersionCode {
 		jsonErr(c, 400, "桌面版本号必须与版本名对应")
 		return
+	}
+	if req.Platform != "android" {
+		if req.MinVersionCode < 0 || req.MinVersionCode > code {
+			jsonErr(c, 400, "最低版本不能超过发布版本")
+			return
+		}
+		hash, hashErr := hex.DecodeString(req.FileHash)
+		if hashErr != nil || len(hash) != 32 || req.FileSize <= 0 {
+			jsonErr(c, 400, "原生安装包必须提供文件大小及 BLAKE3 哈希")
+			return
+		}
 	}
 	// 安装包路径必须落在允许盘内（与 download/upload 一致的安全边界）
 	if !config.Live().IsPathAllowed(req.FilePath) {
@@ -161,11 +178,14 @@ func (h *APIHandler) Publish(c *gin.Context) {
 			jsonErr(c, 500, err.Error())
 			return
 		}
-	} else {
+	} else if errors.Is(err, gorm.ErrRecordNotFound) {
 		if err := h.db.Create(&rel).Error; err != nil {
 			jsonErr(c, 500, err.Error())
 			return
 		}
+	} else {
+		jsonErr(c, 500, "无法查询已有发布记录")
+		return
 	}
 
 	// 上架的版本才推送在线设备
@@ -202,9 +222,35 @@ func (h *APIHandler) UpdateRelease(c *gin.Context) {
 		jsonErr(c, 400, "无可更新字段")
 		return
 	}
-	if err := h.db.Model(&model.AppRelease{}).Where("id = ?", id).Updates(patch).Error; err != nil {
+	var rel model.AppRelease
+	if err := supportedReleases(h.db).Where("id = ?", id).First(&rel).Error; err != nil {
+		jsonErr(c, 404, "版本不存在或已停止支持")
+		return
+	}
+	if rel.Platform != "android" {
+		for _, key := range []string{"enabled", "mandatory"} {
+			if value, exists := patch[key]; exists {
+				if _, ok := value.(bool); !ok {
+					jsonErr(c, 400, "版本状态必须为布尔值")
+					return
+				}
+			}
+		}
+		if value, exists := patch["min_version_code"]; exists {
+			minimum, err := strconv.ParseInt(fmt.Sprint(value), 10, 64)
+			if err != nil || minimum < 0 || minimum > rel.VersionCode {
+				jsonErr(c, 400, "最低版本号无效")
+				return
+			}
+		}
+	}
+	if err := supportedReleases(h.db.Model(&model.AppRelease{})).Where("id = ?", id).Updates(patch).Error; err != nil {
 		jsonErr(c, 500, err.Error())
 		return
+	}
+	// 重新上架、下架或修改强制策略后，在线客户端必须重新查询服务端的最终状态。
+	if err := h.db.First(&rel, id).Error; err == nil && rel.Platform != "android" {
+		broadcastAppUpdate(&rel)
 	}
 	jsonOK(c, nil)
 }
@@ -219,7 +265,7 @@ func (h *APIHandler) DeleteRelease(c *gin.Context) {
 		jsonErr(c, 400, "无效的版本ID")
 		return
 	}
-	if err := h.db.Where("id = ?", id).Delete(&model.AppRelease{}).Error; err != nil {
+	if err := supportedReleases(h.db).Where("id = ?", id).Delete(&model.AppRelease{}).Error; err != nil {
 		jsonErr(c, 500, err.Error())
 		return
 	}

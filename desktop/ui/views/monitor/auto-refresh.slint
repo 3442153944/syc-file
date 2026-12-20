@@ -1,0 +1,16 @@
+import { YlButton } from "@ui/components/yl-button.slint";
+import { PanelsBridge as B } from "@ui/panels/bridge.slint";
+import { SystemBridge as S } from "@ui/views/monitor/system-bridge.slint";
+
+export component AutoRefresh inherits YlButton {
+    in-out property <bool> active;
+    text: root.active ? "停止自动刷新" : "每 5 秒刷新";
+    clicked => { root.active = !root.active; }
+
+    // 只在实时监控页挂载此控件。进入历史页即销毁计时器，保留用户的刷新偏好。
+    Timer {
+        interval: 5s;
+        running: root.active && B.current != "" && !B.busy && S.snapshot == "";
+        triggered => { B.run("刷新"); }
+    }
+}

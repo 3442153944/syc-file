@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Private Cloud
+Name[zh_CN]=私有云
+Exec=/usr/bin/filesync-native
+Icon=filesync-native
+Terminal=false
+Categories=Network;FileTransfer;
+StartupNotify=true

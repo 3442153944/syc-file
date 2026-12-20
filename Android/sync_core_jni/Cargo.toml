@@ -9,9 +9,11 @@ name = "sync_core_jni"
 crate-type = ["cdylib"]
 
 [dependencies]
+libc = "0.2"
+tokio = { version = "1", features = ["rt", "time", "net"] }
 jni = "0.21"
 serde_json = "1"
-sys_core = { path = "../../sys_core", features = ["upload"] }
+sys_core = { path = "../../sys_core", features = ["client_core"] }
 
 # 依赖 crate 的 profile 由本（根）crate 决定，与 sync_core 自身配置保持一致
 [profile.release]

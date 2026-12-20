@@ -35,6 +35,10 @@ Push-Location $root
 try {
     cargo ndk -t arm64-v8a -t x86_64 -o $out build --release
     if ($LASTEXITCODE -ne 0) { throw "cargo ndk build failed ($LASTEXITCODE)" }
+    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
+    foreach ($pair in @(@('arm64-v8a','aarch64-linux-android'),@('x86_64','x86_64-linux-android'))) {
+        Copy-Item -LiteralPath (Join-Path $targetDir "$($pair[1])/release/filesyncd") -Destination (Join-Path $out "$($pair[0])/libfilesyncd.so")
+    }
 } finally {
     Pop-Location
 }

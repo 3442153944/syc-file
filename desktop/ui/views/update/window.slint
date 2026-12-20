@@ -1,0 +1,68 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "@ui/theme.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { YlProgress } from "@ui/components/yl-progress.slint";
+
+export component UpdateWindow inherits Window {
+    title: "私有云 · 客户端更新";
+    icon: @image-url("@ui/assets/cloud.png");
+    preferred-width: 540 * Theme.line;
+    preferred-height: 410 * Theme.line;
+    min-width: 430 * Theme.line;
+    min-height: 340 * Theme.line;
+    default-font-size: Theme.rpx(14);
+    background: Theme.surface;
+    in property <string> version;
+    in property <string> next-version;
+    in property <string> notes;
+    in property <string> stage;
+    in property <string> status;
+    in property <string> size-text;
+    in property <float> percent;
+    in property <bool> mandatory;
+    in property <bool> available;
+    in property <bool> ready;
+    callback action(string);
+    private property <bool> busy: stage == "checking" || stage == "installing" || stage == "downloading";
+    VerticalLayout {
+        padding: Theme.rpx(20);
+        spacing: Theme.rpx(12);
+        Text {
+            text: root.available ? "私有云  v" + root.next-version : "客户端更新";
+            font-size: Theme.rpx(22); font-weight: 600; color: Theme.text;
+        }
+        Text {
+            text: "当前版本 v" + root.version + (root.mandatory ? "   ·   必须更新" : "");
+            color: root.mandatory ? Theme.warning : Theme.muted;
+        }
+        Text { text: root.status; wrap: word-wrap; color: root.stage == "failed" ? Theme.danger : Theme.primary; }
+        ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: max(self.visible-height, detail.preferred-height);
+            detail := Text {
+                width: parent.visible-width; height: self.preferred-height;
+                text: root.notes; wrap: word-wrap; color: Theme.text;
+            }
+        }
+        if root.available : Text { text: root.size-text; color: Theme.muted; }
+        if root.available : YlProgress { usage: false; percent: root.percent; height: Theme.rpx(8); }
+        if root.ready : Text {
+            text: "安装前请结束传输。Windows 授权后将退出客户端，停止本应用的组网隧道并安装新版本。";
+            color: Theme.muted; font-size: Theme.rpx(12); wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: Theme.rpx(8);
+            if root.ready : YlButton { text: "传输列表"; variant: YlButtonStyle.link; enabled: !root.busy; clicked => { root.action("tasks"); } }
+            Rectangle { horizontal-stretch: 1; }
+            if root.mandatory : YlButton { text: "退出"; enabled: !root.busy; clicked => { root.action("quit"); } }
+            if !root.mandatory : YlButton { text: root.available ? "稍后" : "关闭"; enabled: root.stage != "installing"; clicked => { root.action("later"); } }
+            if root.stage == "downloading" : YlButton { text: "取消下载"; clicked => { root.action("cancel"); } }
+            if root.stage == "failed" : YlButton { text: "重新检查"; clicked => { root.action("check"); } }
+            if root.available && !root.busy : YlButton {
+                text: root.ready ? "安装并重启" : "下载更新"; variant: YlButtonStyle.primary;
+                clicked => { root.action(root.ready ? "install" : "download"); }
+            }
+        }
+    }
+}

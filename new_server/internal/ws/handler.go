@@ -45,6 +45,10 @@ func (h *HTTPHandler) Connect(c *gin.Context) {
 	}
 	userClaims := claimsAny.(*token.Claims)
 	userID := uint(userClaims.UserID)
+	if userClaims.Pairing != "" && c.Query("device_id") != userClaims.DeviceID {
+		c.JSON(http.StatusOK, gin.H{"code": 401, "message": "配对设备不匹配"})
+		return
+	}
 
 	var user model.User
 	if err := h.db.First(&user, userID).Error; err != nil {
@@ -87,6 +91,9 @@ func (h *HTTPHandler) Connect(c *gin.Context) {
 
 	connection := NewConnection(userID, conn, h.hub, deviceInfo)
 	connection.IP = c.ClientIP()
+	if userClaims.Pairing != "" {
+		connection.SetMetadata("pairing", userClaims.Pairing)
+	}
 	connection.SetMetadata("username", user.Username)
 	connection.SetMetadata("role", user.Role)
 

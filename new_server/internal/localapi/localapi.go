@@ -154,6 +154,31 @@ func (s *Server) Close() error {
 // routes 注册管理接口，全部要求 token 头。
 func (s *Server) routes(h Handlers) http.Handler {
 	mux := http.NewServeMux()
+	if pm, ok := h.(interface {
+		Pairing(string, string) (any, error)
+	}); ok {
+		mux.HandleFunc("/pairing", s.auth(func(w http.ResponseWriter, r *http.Request) {
+			var req struct{ Action, ID string }
+			switch r.Method {
+			case http.MethodGet:
+				req.Action = "list"
+			case http.MethodPost:
+				if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&req) != nil {
+					w.WriteHeader(400)
+					return
+				}
+			default:
+				w.WriteHeader(405)
+				return
+			}
+			data, err := pm.Pairing(req.Action, req.ID)
+			if err != nil {
+				writeJSON(w, 400, map[string]string{"error": "请求失败，请刷新或重新配对"})
+				return
+			}
+			writeJSON(w, 200, data)
+		}))
+	}
 	mux.HandleFunc("/status", s.auth(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.WriteHeader(http.StatusMethodNotAllowed)

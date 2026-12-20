@@ -40,7 +40,7 @@ func HandlerFuncShareLinkList(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
-		query := db.Where("user_id = ?", userID).Order("created_at desc")
+		query := db.Where("user_id = ?", userID).Order("created_at desc, id desc")
 		if req.PageNum > 0 && req.PageSize > 0 {
 			query = query.Limit(req.PageSize).Offset((req.PageNum - 1) * req.PageSize)
 		}

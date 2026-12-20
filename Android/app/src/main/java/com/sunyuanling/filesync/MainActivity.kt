@@ -35,12 +35,9 @@ import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
-import com.downloader.PRDownloader
-import com.downloader.PRDownloaderConfig
 import com.example.filesync.data.sync.WebSocketManager
 import com.sunyuanling.filesync.network.AuthManager
 import com.sunyuanling.filesync.network.Request
-import com.sunyuanling.filesync.core.SyncPlanner
 import com.sunyuanling.filesync.ui.components.serverSetting.ConfigManager
 import com.sunyuanling.filesync.ui.theme.AppAppearance
 import com.sunyuanling.filesync.ui.viewModel.data.DownloadController
@@ -52,7 +49,6 @@ import com.sunyuanling.filesync.router.HomeDestination
 import com.sunyuanling.filesync.router.LoginDestination
 import com.sunyuanling.filesync.router.PermissionDestination
 import com.sunyuanling.filesync.router.TopLevelDestination
-import com.sunyuanling.filesync.ui.components.notice.DownloadNotificationHelper
 import com.sunyuanling.filesync.ui.components.update.UpdateDialog
 import com.sunyuanling.filesync.service.SyncKeepAliveService
 import com.sunyuanling.filesync.sync.SyncEngine
@@ -69,6 +65,17 @@ class MainActivity : ComponentActivity() {
     private fun notificationPage(intent: Intent) =
         intent.action?.takeIf { it == OPEN_TRANSFERS || it == OPEN_SYNC_SETTINGS }
 
+    override fun onStart() {
+        super.onStart()
+        if (AppConfig.forceKeepAliveEnabled) {
+            // 通知栏暂停持续到主界面再次可见。
+            // 应用初始化、广播接收器和定时任务都不能触发这次恢复。
+            val plan = com.sunyuanling.filesync.core.BackendState.call("ui_open")
+            com.sunyuanling.filesync.service.RootKeepAlive.refresh()
+            if (plan.optBoolean("active")) SyncKeepAliveService.start(this)
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         requestedPage = notificationPage(intent)
@@ -78,7 +85,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) requestedPage = notificationPage(intent)
-        DownloadNotificationHelper.createChannels(this)
         try {
             ConfigManager.init()
         }
@@ -97,7 +103,6 @@ class MainActivity : ComponentActivity() {
             }
         }
         Request.init(this)
-        SyncPlanner.init(this)
         TransferPathStore.init(this)
         // 关于页/设置页展示的版本号：从 PackageManager 读真实值，别再停在 AppConfig 里的默认 1.0.0
         runCatching {
@@ -105,12 +110,6 @@ class MainActivity : ComponentActivity() {
         }.getOrNull()?.takeIf { it.isNotBlank() }?.let { AppConfig.versionName = it }
 
 
-        val config = PRDownloaderConfig.newBuilder()
-            .setDatabaseEnabled(true)
-            .setReadTimeout(30_000)
-            .setConnectTimeout(30_000)
-            .build()
-        PRDownloader.initialize(applicationContext, config)
         // 下载控制单例接入 Application Context（WS 观察与通知初始化）
         DownloadController.attach(this)
 
@@ -201,6 +200,22 @@ fun FileSyncApp(startDestination: Any) {
         }
     }
 
+    // 通过实际握手判断是否已授权和接管。只在主界面为已登录用户启用后台运行，
+    // 不改自动同步开关，通知栏暂停期间也不通过普通轮询解除暂停。
+    val transferPid by com.sunyuanling.filesync.core.TransferBackend.independentPid.collectAsState()
+    val syncPid by SyncEngine.daemonPid.collectAsState()
+    val independentPid = transferPid.takeIf { it > 0 } ?: syncPid
+    LaunchedEffect(independentPid, currentDestination) {
+        if (independentPid > 0 && !AppConfig.forceKeepAliveEnabled && Request.hasToken()) {
+            ConfigManager.enableBackground()
+            SyncKeepAliveService.start(context)
+            if (AppConfig.autoSyncEnabled) {
+                SyncEngine.start(context)
+                SyncEngine.triggerCatchUp()
+            }
+        }
+    }
+
     // ========== WebSocket 生命周期管理 ==========
     // 强制保活开启时连接归 SyncKeepAliveService 管：ON_STOP 不断开，退后台仍在线
     DisposableEffect(lifecycleOwner) {
@@ -214,7 +229,7 @@ fun FileSyncApp(startDestination: Any) {
                     }
                 }
                 Lifecycle.Event.ON_STOP -> {
-                    if (!SyncKeepAliveService.running.value) {
+                    if (!com.sunyuanling.filesync.service.RootKeepAlive.sessionActive(context)) {
                         WebSocketManager.disconnect()
                         SyncEngine.stop()
                     }

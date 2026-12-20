@@ -196,6 +196,12 @@ func HandlerFuncUploadInit(db *gorm.DB, _ *redis.Client, engine *sync.Engine) gi
 
 		ctx := context.Background()
 
+		// 与文本保存、分片完成共用目标锁，秒传也必须在校验后持锁提交。
+		if !req.QuickShare {
+			unlock := lockEdit(fullPath)
+			defer unlock()
+		}
+
 		// 目标已存在时怎么办。判据只看**磁盘**（os.Stat），不看 file 表——
 		// 库里有记录而盘上没有（被手工删过/清理过）不该挡住上传，反过来也一样。
 		// 快传目标是 uuid 文件名，不存在这套语义，跳过。
@@ -239,14 +245,20 @@ func HandlerFuncUploadInit(db *gorm.DB, _ *redis.Client, engine *sync.Engine) gi
 			}
 		}
 
-		id := upload_store.SessionID(userID, fullPath, req.FileHash, req.TotalSize, req.ChunkSize)
+		// 同一目标和内容可能来自不同设备或不同基线，禁止复用其他分叉的上传会话。
+		identity := req.FileHash
+		if req.Sync && !req.QuickShare {
+			identity += ":sync:" + req.BaseHash + ":" + req.DeviceID
+		}
+		id := upload_store.SessionID(userID, fullPath, identity, req.TotalSize, req.ChunkSize)
 
 		// 秒传：同用户已有相同 file_hash + 大小的文件且物理存在。
 		// 普通路径：直接复制落盘并 instant 返回（不建会话，客户端收到 instant=true 后【不得】再调 complete）。
 		// 快传：分享记录必须由 complete 建，【不走 instant】——内容复制进会话临时文件、照常建会话
 		// 并预置全部位图，客户端见 missing=空 不调 chunk，complete 校验落盘后直接走分享创建。
+		// 同步覆盖必须先写临时文件，再在完成阶段校验版本并原子发布，不能直接复制到目标。
 		var quickShareSrc string
-		if src, ok := findDedupSource(db, userID, req.FileHash, req.TotalSize); ok && src != fullPath && (req.QuickShare || storage.Authorize(db, userID, src) == nil) {
+		if src, ok := findDedupSource(db, userID, req.FileHash, req.TotalSize); ok && src != fullPath && (req.QuickShare || (!req.Sync && storage.Authorize(db, userID, src) == nil)) {
 			if req.QuickShare {
 				quickShareSrc = src
 			} else if err := storage.Allocate(db, userID, fullPath, req.TotalSize, func() error { return copyFile(src, fullPath) }); err != nil {
@@ -344,6 +356,7 @@ func HandlerFuncUploadInit(db *gorm.DB, _ *redis.Client, engine *sync.Engine) gi
 			Leaves: hex.EncodeToString(leavesBytes), Status: "uploading",
 			HistoryID: historyID, CreatedAt: time.Now().Unix(),
 			QuickShare: req.QuickShare, Streaming: req.Streaming,
+			Sync: req.Sync && !req.QuickShare, BaseHash: req.BaseHash,
 		}
 		if err := upload_store.Global.Create(ctx, sess, uploadSessionTTL); err != nil {
 			logger.Logger.Error("创建上传会话失败", zap.Error(err))

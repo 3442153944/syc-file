@@ -1,0 +1,73 @@
+import { Nodes } from "@ui/components/node-switcher/bridge.slint";
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { Theme, Card } from "@ui/theme.slint";
+
+export component NodePanel inherits Rectangle {
+    in property <string> server;
+    if !Nodes.hover-open : TouchArea { clicked => { Nodes.open(0); } }
+    Card {
+        x: max(Theme.rpx(8), min(root.width - self.width - Theme.rpx(16), Nodes.anchor-x - self.width));
+        y: max(Theme.rpx(8), Nodes.anchor-y);
+        width: min(root.width * 0.92, Theme.rpx(342));
+        height: min(contents.preferred-height, root.height - self.y - Theme.rpx(8));
+        drop-shadow-blur: Theme.rpx(16); drop-shadow-color: Theme.auth-shadow;
+        TouchArea {
+            changed has-hover => { Nodes.over-panel = self.has-hover; }
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down { Nodes.hover-open = false; }
+            }
+            scroll := ScrollView {
+                content-width: self.visible-width;
+                content-height: contents.preferred-height;
+                contents := VerticalLayout {
+                    width: scroll.visible-width;
+                    height: self.preferred-height;
+                    padding: Theme.rpx(12); spacing: Theme.rpx(6);
+                    if Nodes.pending != "" : VerticalLayout {
+                        spacing: Theme.rpx(12);
+                        Text { text: "确认中转地址"; color: Theme.text; font-weight: 600; }
+                        Text { text: "仅当此入口属于同一后端时继续。后续请求会携带当前登录凭证。"; color: Theme.muted; wrap: word-wrap; }
+                        Text { text: Nodes.pending; color: Theme.text; wrap: char-wrap; }
+                        HorizontalLayout {
+                            spacing: Theme.rpx(6);
+                            YlButton { text: "取消"; clicked => { Nodes.pending = ""; } }
+                            YlButton { text: "确认切换"; variant: YlButtonStyle.primary; clicked => { Nodes.select(Nodes.pending, true); } }
+                        }
+                    }
+                    if Nodes.pending == "" && Nodes.panel == 1 : VerticalLayout {
+                        spacing: Theme.rpx(4);
+                        for item in Nodes.items : YlButton {
+                            variant: YlButtonStyle.flat;
+                            description: item.name + " " + item.state;
+                            selected: item.url == root.server;
+                            height: Theme.rpx(40);
+                            Text { x: Theme.rpx(10); text: item.name; color: item.url == root.server ? Theme.primary : Theme.text; vertical-alignment: center; }
+                            Text { text: item.state; width: parent.width - Theme.rpx(10); x: 0; color: item.state == "不可达" ? Theme.danger : Theme.muted; horizontal-alignment: right; vertical-alignment: center; font-size: Theme.rpx(12); }
+                            clicked => {
+                                Nodes.hover-open = false;
+                                if item.url == root.server { Nodes.open(0); } else { Nodes.select(item.url, false); }
+                            }
+                        }
+                        Rectangle { height: Theme.line; background: Theme.border; }
+                        YlButton { text: "立即检测所有节点"; clicked => { Nodes.detect(); } }
+                        YlButton { text: "网络节点设置…"; clicked => { Nodes.open(2); } }
+                    }
+                    if Nodes.pending == "" && Nodes.panel == 2 : VerticalLayout {
+                        spacing: Theme.rpx(10);
+                        Text { text: "网络节点设置"; font-weight: 600; color: Theme.text; }
+                        Text { text: "当前入口  " + root.server; wrap: char-wrap; color: Theme.muted; font-size: Theme.rpx(12); }
+                        Text { text: "自定义中转地址"; color: Theme.text; }
+                        address := LineEdit { text: Nodes.custom; placeholder-text: "https://"; accepted => { Nodes.select(self.text,false); } }
+                        if Nodes.error != "" : Text { text: Nodes.error; wrap: word-wrap; color: Theme.danger; }
+                        HorizontalLayout {
+                            spacing: Theme.rpx(6);
+                            YlButton { text: "返回"; clicked => { Nodes.open(1); } }
+                            YlButton { text: "保存并使用"; variant: YlButtonStyle.primary; clicked => { Nodes.select(address.text,false); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

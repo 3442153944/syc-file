@@ -1,0 +1,108 @@
+import { Theme } from "@ui/theme.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+
+component ImageTool inherits YlButton {
+    variant: YlButtonStyle.icon-only;
+    width: Theme.rpx(34);
+}
+
+// 适屏为 1 倍，计算时只使用图片宽高比，避免再次乘入系统缩放。
+export component PreviewImage inherits Rectangle {
+    in property <image> picture;
+    in property <int> revision;
+    in property <bool> loading;
+    callback rotate();
+    private property <float> zoom: 1;
+    private property <length> dx;
+    private property <length> dy;
+    private property <float> ratio: picture.width / max(1, picture.height);
+    private property <length> range-x: max(0, (photo.width - stage.width) / 2);
+    private property <length> range-y: max(0, (photo.height - stage.height) / 2);
+
+    function fit() {
+        root.zoom = 1;
+        root.dx = 0;
+        root.dy = 0;
+    }
+    function scale-by(factor: float) {
+        let next = clamp(root.zoom * factor, 1, 8);
+        let multiplier = next / root.zoom;
+        root.zoom = next;
+        root.dx = clamp(root.dx * multiplier, -root.range-x, root.range-x);
+        root.dy = clamp(root.dy * multiplier, -root.range-y, root.range-y);
+    }
+    changed revision => { root.fit(); }
+    stage := Rectangle {
+        y: 0;
+        height: max(0, root.height - Theme.rpx(44));
+        clip: true;
+        photo := Image {
+            source: root.picture;
+            width: min(stage.width, stage.height * root.ratio) * root.zoom;
+            height: self.width / max(0.000001, root.ratio);
+            x: (stage.width - self.width) / 2 + clamp(root.dx, -root.range-x, root.range-x);
+            y: (stage.height - self.height) / 2 + clamp(root.dy, -root.range-y, root.range-y);
+            image-fit: contain;
+        }
+        TouchArea {
+            private property <length> anchor-x;
+            private property <length> anchor-y;
+            mouse-cursor: root.zoom <= 1 ? MouseCursor.pointer : self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+            double-clicked => {
+                if root.zoom > 1 { root.fit(); } else { root.scale-by(2.5); }
+            }
+            scroll-event(e) => {
+                if e.delta-y != 0 { root.scale-by(e.delta-y > 0 ? 1.15 : 1 / 1.15); }
+                return accept;
+            }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    self.anchor-x = self.mouse-x - clamp(root.dx, -root.range-x, root.range-x);
+                    self.anchor-y = self.mouse-y - clamp(root.dy, -root.range-y, root.range-y);
+                }
+            }
+            moved => {
+                if self.pressed && root.zoom > 1 {
+                    root.dx = clamp(self.mouse-x - self.anchor-x, -root.range-x, root.range-x);
+                    root.dy = clamp(self.mouse-y - self.anchor-y, -root.range-y, root.range-y);
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        y: parent.height - self.height;
+        height: Theme.rpx(34);
+        alignment: center;
+        spacing: Theme.rpx(6);
+        ImageTool {
+            icon: @image-url("@ui/assets/fa/SearchMinus.svg");
+            description: "缩小";
+            enabled: root.zoom > 1;
+            clicked => { root.scale-by(0.8); }
+        }
+        Text {
+            text: round(root.zoom * 100) + "%";
+            width: Theme.rpx(58);
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: Theme.text;
+        }
+        ImageTool {
+            icon: @image-url("@ui/assets/fa/SearchPlus.svg");
+            description: "放大";
+            enabled: root.zoom < 8;
+            clicked => { root.scale-by(1.25); }
+        }
+        ImageTool {
+            icon: @image-url("@ui/assets/fa/Expand.svg");
+            description: "适应窗口";
+            clicked => { root.fit(); }
+        }
+        ImageTool {
+            icon: @image-url("@ui/assets/fa/Redo.svg");
+            description: "顺时针旋转";
+            enabled: !root.loading;
+            clicked => { root.fit(); root.rotate(); }
+        }
+    }
+}

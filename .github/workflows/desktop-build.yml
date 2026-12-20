@@ -1,24 +1,18 @@
-name: 桌面端打包（Windows / macOS / Linux）
-
-# Tauri 应用不能跨平台编译出对应平台的安装包——.dmg/.app 得在真的 macOS 上打，
-# .deb/.AppImage 得在真的 Linux 上打（依赖各自平台的系统库，比如 webkit2gtk）。
-# 本机是 Windows，只能出 Windows 包；三端一起出，标准做法就是这种 CI 矩阵构建：
-# 三个 runner 各自在自己的系统上跑一遍 `tauri build`，产物再统一收集起来。
-#
-# 触发方式：手动点「Run workflow」，或者推一个 desktop-v* 开头的 tag（如 desktop-v0.1.0）。
-# 产物以 workflow artifact 的形式保留 30 天，供下载，不会自动发布成公开的 GitHub Release
-# ——要不要正式发布、发不发布给所有人看，这个决定留给你自己在 Actions 页面里操作。
+name: 私有云 Slint 安装包（Windows / Linux）
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "桌面版本名（留空使用项目配置，如 0.1.1）"
+        description: "稳定版本 x.y.z，留空使用 desktop/Cargo.toml"
         required: false
         type: string
   push:
     tags:
       - 'desktop-v*'
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -26,96 +20,51 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: windows-latest
-            rust-targets: ''
-            tauri-args: '--bundles nsis'
-          - platform: macos-latest
-            rust-targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
-            tauri-args: '--target universal-apple-darwin --bundles app'
-          # 22.04 而不是 latest：Linux 下打出来的包里链接的 glibc 版本跟 runner 系统版本
-          # 走，选旧一点的发行版能让打出来的包在更多用户的机器上跑得起来。
-          - platform: ubuntu-22.04
-            rust-targets: ''
-            tauri-args: '--bundles deb,appimage'
-
-    runs-on: ${{ matrix.platform }}
+          - os: windows-latest
+            platform: windows
+            bundle: nsis
+            suffix: x64-setup.exe
+          - os: ubuntu-22.04
+            platform: linux
+            bundle: deb
+            suffix: amd64.deb
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
     steps:
       - uses: actions/checkout@v4
-
-      - name: 安装 Linux 打包依赖（webkit2gtk / 托盘图标等）
-        if: matrix.platform == 'ubuntu-22.04'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 安装 NSIS
+        if: runner.os == 'Windows'
+        run: choco install nsis --yes --no-progress
+      - name: 安装 Linux 构建依赖
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libgtk-3-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libssl-dev \
-            libdbus-1-dev \
-            libxdo-dev \
-            patchelf \
-            build-essential \
-            curl \
-            wget \
-            file
-
-      - name: 安装 pnpm
-        uses: pnpm/action-setup@v4
+          sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libxkbcommon-dev \
+            libwayland-dev libx11-dev libdbus-1-dev libssl-dev dpkg-dev
+      - name: 使用 desktop/rust-toolchain.toml 指定的 Rust
+        run: rustup show active-toolchain
+      - uses: swatinem/rust-cache@v2
         with:
-          version: 10.34.6
-
-      - name: 安装 Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: pnpm
-          cache-dependency-path: filesync-desktop/pnpm-lock.yaml
-
-      - name: 安装 Rust
-        uses: dtolnay/rust-toolchain@1.90.0
-        with:
-          targets: ${{ matrix.rust-targets }}
-
-      - name: Rust 依赖缓存
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: filesync-desktop/src-tauri
-
-      - name: 安装前端依赖
-        working-directory: filesync-desktop
-        run: pnpm install --frozen-lockfile
-
-      - name: 构建
-        working-directory: filesync-desktop
-        env:
-          DESKTOP_VERSION: ${{ inputs.version }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          workspaces: desktop
+      - name: 构建原生安装包
         shell: bash
+        env:
+          FILESYNC_DESKTOP_VERSION: ${{ inputs.version }}
         run: |
-          version="$DESKTOP_VERSION"
-          if [[ "$GITHUB_REF_NAME" == desktop-v* ]]; then version="${GITHUB_REF_NAME#desktop-v}"; fi
-          version_args=()
-          if [ -n "$version" ]; then version_args=(--version "$version"); fi
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            pnpm build-update "${version_args[@]}" ${{ matrix.tauri-args }}
-          else
-            echo "::warning::Signing key missing; installers are not eligible for in-app updates"
-            if [ -n "$version" ]; then
-              overlay=$(node -e 'console.log(JSON.stringify({version:process.argv[1]}))' "$version")
-              pnpm tauri build --config "$overlay" ${{ matrix.tauri-args }}
-            else
-              pnpm tauri build ${{ matrix.tauri-args }}
-            fi
+          if [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then
+            export FILESYNC_DESKTOP_VERSION="${GITHUB_REF_NAME#desktop-v}"
           fi
-
-      - name: 上传产物
-        uses: actions/upload-artifact@v4
+          python scripts/build-update.py
+      - uses: actions/upload-artifact@v4
         with:
-          name: filesync-desktop-${{ matrix.platform }}
-          path: |
-            filesync-desktop/src-tauri/target/release/bundle/**
-            filesync-desktop/src-tauri/target/*/release/bundle/**
+          name: filesync-native-${{ matrix.platform }}
+          path: desktop/target/release/bundle/${{ matrix.bundle }}/filesync-native_*_${{ matrix.suffix }}
           if-no-files-found: error
           retention-days: 30

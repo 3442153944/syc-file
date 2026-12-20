@@ -1,0 +1,62 @@
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { Theme, Card } from "@ui/theme.slint";
+import { AppLogo } from "@ui/components/app-logo.slint";
+
+export global AboutBridge {
+    in-out property <bool> showing;
+    in-out property <bool> can-check;
+    in-out property <string> version;
+    in-out property <string> platform;
+    out property <string> filing-number: "川公网安备51050302000138号";
+    callback filing();
+    callback open();
+    callback check();
+}
+
+// 检查、下载安装由独立窗口管理，关闭此面板不影响更新任务。
+export component AboutPanel inherits Rectangle {
+    private property <length> unit: clamp(min(root.width / 82, root.height / 52), Theme.rpx(14), Theme.rpx(20));
+    visible: AboutBridge.showing;
+    background: Theme.scrim;
+    TouchArea { clicked => { AboutBridge.showing = false; } }
+    Card {
+        width: min(parent.width * 0.92, root.unit * 32);
+        height: min(parent.height * 0.92, root.unit * 18);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        drop-shadow-blur: root.unit * 1.7;
+        drop-shadow-color: Theme.auth-shadow;
+        TouchArea {}
+        VerticalLayout {
+            padding: root.unit * 1.7;
+            spacing: root.unit;
+            Text { text: "关于私有云"; font-size: root.unit * 1.28; font-weight: 600; color: Theme.text; }
+            HorizontalLayout {
+                height: root.unit * 4;
+                spacing: root.unit * 0.86;
+                AppLogo { width: root.unit * 4; }
+                VerticalLayout {
+                    Text { text: "私有云  v" + AboutBridge.version; color: Theme.text; font-size: root.unit * 1.14; font-weight: 600; }
+                    Text { text: AboutBridge.platform; color: Theme.muted; font-size: root.unit * 0.93; }
+                }
+            }
+            Rectangle { height: Theme.line; background: Theme.border; }
+            YlButton {
+                text: AboutBridge.filing-number;
+                variant: YlButtonStyle.link;
+                clicked => { AboutBridge.filing(); }
+            }
+            HorizontalLayout {
+                spacing: root.unit * 0.57;
+                Rectangle { horizontal-stretch: 1; }
+                YlButton { text: "关闭"; clicked => { AboutBridge.showing = false; } }
+                YlButton {
+                    text: AboutBridge.can-check ? "检查更新" : "登录后检查更新";
+                    enabled: AboutBridge.can-check;
+                    variant: YlButtonStyle.primary;
+                    clicked => { AboutBridge.check(); }
+                }
+            }
+        }
+    }
+}

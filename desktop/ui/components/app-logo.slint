@@ -1,0 +1,11 @@
+// 软件渲染器直接缩小原图容易让细轮廓断开，按当前屏幕的物理像素请求成品图。
+export global Branding {
+    pure callback logo(int) -> image;
+}
+
+export component AppLogo inherits Image {
+    private property <length> pixel: 1phx;
+    source: Branding.logo(round(self.width / self.pixel));
+    height: self.width;
+    image-fit: contain;
+}

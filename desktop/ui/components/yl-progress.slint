@@ -1,0 +1,36 @@
+import { Theme } from "@ui/theme.slint";
+
+// 输入为 0 到 100 的百分数。所有横向用量条都固定从轨道左端起画。
+export component YlProgress inherits Rectangle {
+    in property <float> percent;
+    in property <bool> indicator;
+    in property <bool> usage: true;
+    private property <float> value: clamp(root.percent, 0, 100);
+    height: Theme.rpx(root.indicator ? 18 : 12);
+    min-width: 0;
+    horizontal-stretch: 1;
+    border-radius: self.height / 2;
+    background: Theme.border;
+    bar := Rectangle {
+        x: 0; y: 0;
+        height: root.height;
+        width: root.width * root.value / 100;
+        border-radius: min(self.width, self.height) / 2;
+        background: !root.usage ? Theme.primary : root.value >= 90 ? Theme.danger : root.value >= 70 ? Theme.warning : Theme.primary;
+    }
+    // 用量很小时把文字放到填充区外，避免同一组数字横跨两种底色。
+    if root.indicator : Text {
+        private property <length> inset: Theme.rpx(8);
+        private property <bool> inside: bar.width >= self.width + 2 * self.inset;
+        text: round(root.value) + "%";
+        width: self.preferred-width;
+        height: root.height;
+        x: self.inside ? bar.width - self.width - self.inset
+            : min(bar.width + self.inset, max(0, root.width - self.width));
+        y: 0;
+        vertical-alignment: center;
+        font-size: Theme.rpx(12);
+        font-weight: 600;
+        color: self.inside ? Theme.on-brand : Theme.text;
+    }
+}

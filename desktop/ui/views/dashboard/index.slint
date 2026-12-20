@@ -1,0 +1,93 @@
+import { ScrollView } from "std-widgets.slint";
+import { Card, Theme } from "@ui/theme.slint";
+import { Overview } from "@ui/views/dashboard/bridge.slint";
+import { Resources } from "@ui/views/dashboard/components/resources.slint";
+import { RecentActivity } from "@ui/views/dashboard/components/recent-activity.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { Icons } from "@ui/assets/icons.slint";
+import { StatCard } from "@ui/views/dashboard/components/stat-card.slint";
+
+export component Dashboard inherits Rectangle {
+    callback select-page(string);
+    private property <bool> narrow: scroll.visible-width < Theme.rpx(620);
+    private property <length> gap: Theme.rpx(narrow ? 12 : 16);
+    private property <length> inset: Theme.rpx(narrow ? 12 : 24);
+    private property <length> available: max(0, scroll.visible-width - 2 * inset);
+    private property <int> columns: available >= Theme.rpx(880) ? 4 : available >= Theme.rpx(432) ? 2 : 1;
+    private property <length> tile: (available - gap * (columns - 1)) / columns;
+    private property <length> card-height: Theme.rpx(96);
+    private property <bool> actions: Overview.show-share || Overview.show-upload;
+    private property <length> heading-height: Theme.rpx(narrow && actions ? 78 : 34);
+    private property <length> stats-height: (card-height + gap) * (4 / columns) - gap;
+    private property <length> resource-height: resources.height + 2 * gap + Theme.rpx(34);
+    private property <length> activity-height: Theme.rpx(206);
+
+    // 以可见区域决定列数。纵向保留表格的最低可用高度，其余内容随整页滚动。
+    scroll := ScrollView {
+        horizontal-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        content-height: max(self.visible-height, 2 * root.inset + 3 * root.gap
+            + root.heading-height + root.stats-height + root.resource-height + root.activity-height);
+        VerticalLayout {
+            width: scroll.visible-width; height: scroll.content-height;
+            padding: root.inset; spacing: root.gap;
+            Rectangle {
+                height: root.heading-height;
+                HorizontalLayout {
+                    x: 0; y: 0;
+                    height: Theme.rpx(34);
+                    width: root.narrow || !root.actions ? parent.width : parent.width - buttons.width - root.gap;
+                    spacing: Theme.rpx(10);
+                    Text { text: "概览"; color: Theme.text; font-size: Theme.rpx(22); font-weight: 600; vertical-alignment: center; }
+                    Rectangle {
+                        width: Theme.rpx(8);
+                        Rectangle {
+                            height: self.width; y: (parent.height - self.height) / 2; border-radius: self.width / 2;
+                            background: Overview.state == "服务运行正常" ? Theme.primary : Overview.state == "加载中…" ? Theme.muted : Theme.danger;
+                        }
+                    }
+                    Text {
+                        text: Overview.state; color: Theme.muted; font-size: Theme.rpx(13);
+                        vertical-alignment: center; overflow: elide; horizontal-stretch: 1;
+                    }
+                }
+                buttons := HorizontalLayout {
+                    width: self.preferred-width; height: Theme.rpx(34);
+                    x: root.narrow ? 0 : parent.width - self.width;
+                    y: root.narrow ? parent.height - self.height : 0;
+                    spacing: Theme.rpx(12);
+                    if Overview.show-share : YlButton { text: "快捷分享"; icon: Icons.share; clicked => { root.select-page("quick-window"); } }
+                    if Overview.show-upload : YlButton { text: "上传文件"; icon: Icons.upload; variant: YlButtonStyle.primary; clicked => { root.select-page("Upload"); } }
+                }
+            }
+            Rectangle {
+                height: root.stats-height;
+                for metric[i] in Overview.metrics : StatCard {
+                    width: root.tile; height: root.card-height;
+                    x: mod(i, root.columns) * (root.tile + root.gap);
+                    y: floor(i / root.columns) * (root.card-height + root.gap);
+                    kind: i; label: metric.label; value: metric.value; hint: metric.hint;
+                    clickable: i == 0 ? Overview.show-upload : i == 1 ? Overview.show-network : Overview.show-sync;
+                    clicked => { root.select-page(i == 0 ? "Upload" : i == 1 ? "Network" : "SyncManage"); }
+                }
+            }
+            Card {
+                height: root.resource-height;
+                VerticalLayout {
+                    padding: root.gap; spacing: Theme.rpx(12);
+                    HorizontalLayout {
+                        height: Theme.rpx(22);
+                        Text { text: "服务器资源"; horizontal-stretch: 1; color: Theme.text; font-weight: 600; vertical-alignment: center; }
+                        if Overview.show-monitor : YlButton { variant: YlButtonStyle.link; icon: Icons.next; trailing-icon: true; text: "详细监控"; clicked => { root.select-page("System"); } }
+                    }
+                    resources := Resources { stacked: root.columns < 4; }
+                }
+            }
+            RecentActivity {
+                gap: root.gap;
+                min-height: root.activity-height;
+                select-page(page) => { root.select-page(page); }
+            }
+        }
+    }
+}

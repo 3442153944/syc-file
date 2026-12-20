@@ -4,10 +4,8 @@ package com.sunyuanling.filesync.ui.viewModel.files
 import android.app.Application
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.sunyuanling.filesync.api.file.ChunkedUploader
 import com.sunyuanling.filesync.api.file.FileApi
 import com.sunyuanling.filesync.api.file.UploadSpace
 import com.sunyuanling.filesync.util.UploadStaging
@@ -15,7 +13,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import kotlin.coroutines.coroutineContext
-import com.sunyuanling.filesync.util.DeviceInfoUtil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -23,6 +20,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.UUID
+import org.json.JSONObject
+import kotlinx.coroutines.flow.first
+import com.sunyuanling.filesync.core.TransferBackend
 
 // 首页返回栈是登录后的共享作用域，离开上传页时保留任务，退出账号后自动清理。
 @androidx.compose.runtime.Composable
@@ -48,9 +49,10 @@ class FileUploadViewModel(app: Application) : AndroidViewModel(app) {
 
     private var spaceJob: Job? = null
 
-    /** 当前上传协程引用，便于取消。 */
+    // 此协程只负责提交和观察，退出页面不会取消已进入后台的任务。
+    private val batch = linkedMapOf<String, UploadFileInfo>()
     private var uploadJob: Job? = null
-    private val stagingRoot get() = File(getApplication<Application>().cacheDir, "upload-selection")
+    private val stagingRoot get() = File(getApplication<Application>().noBackupFilesDir, "client_core/upload-selection")
     private var importJob: Job? = null
     private val _importing = MutableStateFlow(false)
     val importing: StateFlow<Boolean> = _importing
@@ -154,85 +156,106 @@ class FileUploadViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val destination = normalizePath(current.defaultPath)
-            var successCount = 0
-            var failCount = 0
-
-            val deviceId = try {
-                DeviceInfoUtil.getDeviceId(getApplication())
-            } catch (e: Exception) {
-                Log.w("FileUpload", "取 deviceId 失败，回退空串", e)
-                ""
-            }
-
-            files.forEachIndexed { index, fileInfo ->
+            batch.clear()
+            var rejected = 0
+            for (file in files) {
                 ensureActive()
-                _currentUploadProgress.value = UploadProgress(
-                    fileName = fileInfo.name,
-                    currentIndex = index + 1,
-                    totalCount = files.size,
-                    progress = 0f,
-                    sentBytes = 0,
-                    totalBytes = fileInfo.size
-                )
-
+                val id = UUID.randomUUID().toString()
                 try {
-                    val file = File(fileInfo.path)
-                    if (!file.exists()) {
-                        Log.e("FileUpload", "文件不存在: ${fileInfo.path}")
-                        failCount++
-                        return@forEachIndexed
+                    // Binder 已确认的暂存文件归后台管理，防止界面重建时误删。
+                    withContext(NonCancellable) {
+                        withContext(Dispatchers.IO) {
+                            TransferBackend.call("transfer_add", JSONObject()
+                                .put("id", id).put("kind", "upload")
+                                .put("path", file.path).put("name", file.name)
+                                .put("remote", destination).put("total", file.size))
+                        }
+                        batch[id] = file
+                        _selectedFiles.value = _selectedFiles.value - file
                     }
-
-                    val result = ChunkedUploader.upload(
-                        file = file,
-                        remoteDir = destination,
-                        options = ChunkedUploader.UploadOptions(deviceId = deviceId)
-                    ) { sent, total ->
-                        val p = if (total > 0) (sent.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-                        _currentUploadProgress.value = _currentUploadProgress.value?.copy(
-                            progress = p,
-                            sentBytes = sent,
-                            totalBytes = total
-                        )
-                    }
-
-                    if (result.isSuccess) {
-                        successCount++
-                        // 后台完成也要移出队列，重试时只发送未完成的文件。
-                        _selectedFiles.value = _selectedFiles.value - fileInfo
-                        viewModelScope.launch(Dispatchers.IO) { UploadStaging.remove(stagingRoot, fileInfo.path) }
-                    } else {
-                        failCount++
-                        Log.e("FileUpload", "上传失败: ${fileInfo.name}", result.exceptionOrNull())
-                    }
-                } catch (ce: CancellationException) {
-                    // 取消向上传播
-                    throw ce
-                } catch (e: Exception) {
-                    Log.e("FileUpload", "上传异常: ${fileInfo.name}", e)
-                    failCount++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    rejected++
                 }
             }
-
-            _currentUploadProgress.value = null
-            _lastResult.value = if (failCount == 0) "已上传 $successCount 个文件"
-                else "上传成功 $successCount 个，失败 $failCount 个"
-            _uploadState.value = if (failCount == 0) {
-                UploadState.Success(successCount)
-            } else {
-                UploadState.PartialSuccess(successCount, failCount)
+            var succeeded = 0
+            if (batch.isNotEmpty()) {
+                // 快照不再包含已移除的终态任务。记录本批见过的编号与成功结果，
+                // 防止用户清理历史后其他文件完成了，页面仍等待已删除的任务。
+                val seen = mutableSetOf<String>()
+                val completed = mutableSetOf<String>()
+                TransferBackend.tasks.first { tasks ->
+                    val rows = tasks.associateByTo(mutableMapOf()) { it.optString("id") }
+                    val entries = batch.entries.toList()
+                    val running = entries.firstOrNull { rows[it.key]?.optString("state") == "running" }
+                        ?: entries.firstOrNull { rows[it.key]?.optString("state") in setOf("paused", "queued") }
+                    // 特别小的文件可能在首次收到快照前已完成并被清理。
+                    // 仅在页面准备结束观察时向后台核对未知编号，不能将旧快照当成删除。
+                    if (running == null) {
+                        for ((id, _) in entries) {
+                            if (id in seen || id in rows) continue
+                            val page = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    TransferBackend.call("transfer_list", JSONObject().put("id", id))
+                                }.getOrNull()
+                            } ?: return@first false
+                            val item = page.getJSONArray("tasks").optJSONObject(0)
+                            if (item == null) seen += id else rows[id] = item
+                            if (item?.optString("state") in setOf("running", "queued", "paused")) break
+                        }
+                    }
+                    if (running != null) {
+                        val row = rows.getValue(running.key)
+                        val total = row.optLong("total", running.value.size)
+                        val sent = row.optLong("done")
+                        _currentUploadProgress.value = UploadProgress(
+                            running.value.name, entries.indexOf(running) + 1, entries.size,
+                            if (total > 0) (sent.toFloat() / total).coerceIn(0f, 1f) else 0f,
+                            sent, total
+                        )
+                    }
+                    entries.forEach { (id, _) ->
+                        val row = rows[id] ?: return@forEach
+                        seen += id
+                        if (row.optString("state") == "completed") completed += id
+                    }
+                    succeeded = completed.size
+                    entries.all { (id, _) ->
+                        val row = rows[id]
+                        if (row == null) id in seen
+                        else row.optString("state") in setOf("completed", "failed", "cancelled")
+                    }
+                }
             }
+            val failed = rejected + batch.size - succeeded
+            batch.clear()
+            _currentUploadProgress.value = null
+            _lastResult.value = if (failed == 0) "已上传 $succeeded 个文件"
+                else "成功 $succeeded 个，未完成 $failed 个，请查看传输列表"
+            _uploadState.value = if (failed == 0) UploadState.Success(succeeded)
+                else UploadState.PartialSuccess(succeeded, failed)
             refreshUploadSpace()
         }
     }
 
-    /** 取消正在进行的上传。无任务在跑时为空操作。 */
+    /** 用户显式取消才通知后台，中途离开页面只结束观察。 */
     fun cancelUpload() {
-        uploadJob?.cancel()
-        uploadJob = null
-        _currentUploadProgress.value = null
-        _uploadState.value = UploadState.Idle
-        _lastResult.value = "上传已取消"
+        val current = uploadJob ?: return
+        current.cancel()
+        uploadJob = viewModelScope.launch {
+            current.join()
+            val ids = batch.keys.toList()
+            withContext(Dispatchers.IO) {
+                ids.forEach { id ->
+                    runCatching { TransferBackend.call("transfer_cancel", JSONObject().put("id", id)) }
+                }
+            }
+            batch.clear()
+            _currentUploadProgress.value = null
+            _uploadState.value = UploadState.Idle
+            _lastResult.value = "已请求取消本批上传"
+        }
     }
 
     fun resetState() {
@@ -242,11 +265,10 @@ class FileUploadViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         importJob?.cancel()
         uploadJob?.cancel()
-        val paths = _selectedFiles.value.map { it.path }
         kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
             importJob?.join()
             uploadJob?.join()
-            paths.forEach { UploadStaging.remove(stagingRoot, it) }
+            _selectedFiles.value.forEach { UploadStaging.remove(stagingRoot, it.path) }
         }
         super.onCleared()
     }

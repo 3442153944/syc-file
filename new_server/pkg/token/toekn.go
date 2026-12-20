@@ -14,6 +14,7 @@ var (
 )
 
 type Claims struct {
+	Pairing  string   `json:"pairing,omitempty"`
 	UserID   int64    `json:"user_id"`
 	Username string   `json:"username"`
 	Email    string   `json:"email,omitempty"`
@@ -47,10 +48,19 @@ func GenerateToken(userID int64, username, email string, roles []string, deviceI
 
 // GenerateTokenAt 指定绝对过期时间（访客账号的 token 不能活过账号本身的有效期）。
 func GenerateTokenAt(userID int64, username, email string, roles []string, deviceID string, level int8, expiresAt time.Time) (string, error) {
+	return GeneratePaired(userID, username, email, roles, deviceID, level, expiresAt, "")
+}
+
+var pairingCheck func(string, int64, string) bool
+
+// SetPairingCheck is configured before accepting connections.
+func SetPairingCheck(check func(string, int64, string) bool) { pairingCheck = check }
+
+func GeneratePaired(userID int64, username, email string, roles []string, deviceID string, level int8, expiresAt time.Time, pairing string) (string, error) {
 	if len(getSecret()) == 0 {
 		return "", ErrSecretNotReady
 	}
-	claims := Claims{
+	claims := Claims{Pairing: pairing,
 		UserID:   userID,
 		Username: username,
 		Email:    email,
@@ -84,6 +94,9 @@ func ParseToken(tokenStr string) (*Claims, error) {
 	}
 	claims, ok := t.Claims.(*Claims)
 	if !ok || !t.Valid {
+		return nil, ErrInvalidToken
+	}
+	if claims.Pairing != "" && (pairingCheck == nil || !pairingCheck(claims.Pairing, claims.UserID, claims.DeviceID)) {
 		return nil, ErrInvalidToken
 	}
 	return claims, nil

@@ -19,6 +19,8 @@ func RegisterSyncRouter(rg *gin.RouterGroup, engine *Engine) {
 	s.POST("/tasks/:id/failed", h.FailTask)
 	s.POST("/tasks/:id/blocked", h.BlockTask)
 	s.GET("/conflicts", h.ListConflicts)
+	s.GET("/conflicts/:id", h.ConflictReceipt)
 	s.POST("/conflicts/:id/resolve", h.ResolveConflict)
+	s.POST("/conflicts/:id/applied", h.ConflictApplied)
 	s.DELETE("/conflicts/:id", h.DeleteConflict)
 }

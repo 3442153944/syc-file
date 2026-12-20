@@ -1,0 +1,157 @@
+import { ComboBox } from "std-widgets.slint";
+import { Theme, Card } from "@ui/theme.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+
+// 仅操作列使用原生按钮，行号和偏移来自正在显示的像素帧。
+export component TableActions inherits Rectangle {
+    in property <[string]> actions;
+    in property <string> choice-title;
+    in property <[string]> choices;
+    in property <[string]> choice-values;
+    callback row-choice(int, int);
+    private property <length> choice-width: choices.length > 0 ? Theme.rpx(116) : 0;
+    in property <length> available;
+    in property <length> row-height;
+    in property <int> first-row;
+    in property <[int]> edges;
+    private property <length> pixel: 1phx;
+    in property <int> count;
+    in property <int> selected;
+    in property <bool> enabled;
+    pure callback allowed(int, string) -> bool;
+    pure callback label(int, string) -> string;
+    callback invoke(int, string);
+    callback wheel(PointerScrollEvent) -> EventResult;
+
+    private property <length> gap: Theme.rpx(14);
+    private property <bool> compact: choice-width + measure.preferred-width + 2 * gap > available * 0.46;
+    private property <int> menu-row: -1;
+    private property <length> menu-y;
+    width: actions.length == 0 ? 0 : choice-width + (compact ? Theme.rpx(76) : measure.preferred-width + 2 * gap);
+    background: Theme.surface;
+    clip: true;
+    public function dismiss() {
+        if root.menu-row >= 0 {
+            popup.close();
+            root.menu-row = -1;
+        }
+    }
+    changed first-row => { root.dismiss(); }
+    changed edges => { if root.menu-row >= 0 && root.menu-y != body.y + root.edges[root.menu-row - root.first-row + 1] * root.pixel { root.dismiss(); } }
+    changed compact => { root.dismiss(); }
+
+    measure := HorizontalLayout {
+        visible: false;
+        width: self.preferred-width;
+        spacing: root.gap;
+        for name in root.actions : Text { text: name; font-size: Theme.rpx(13); }
+    }
+    TouchArea { scroll-event(e) => { return root.wheel(e); } }
+    body := Rectangle {
+        y: root.row-height;
+        height: max(0, root.height - self.y);
+        clip: true;
+        private property <int> visible-rows: root.actions.length == 0 || root.row-height <= 0 ? 0
+            : max(0, min(root.count - root.first-row, root.edges.length - 1));
+        for slot in body.visible-rows : entry := Rectangle {
+            private property <int> index: root.first-row + slot;
+            y: root.edges[slot] * root.pixel;
+            height: (root.edges[slot + 1] - root.edges[slot]) * root.pixel;
+            background: self.index == root.selected ? Theme.soft
+                : mod(self.index, 2) == 0 ? Theme.surface : Theme.stripe;
+            Rectangle { y: parent.height - Theme.line; height: Theme.line; background: Theme.border; }
+            // 只为可见行创建选择器。不可修改的行直接展示原值。
+            if root.choices.length > 0 && entry.index < root.choice-values.length : Rectangle {
+                // Slint 会把指定宽度但未设置横坐标的控件居中，固定左边界与表头对齐。
+                x: 0; y: 0; width: root.choice-width; height: entry.height;
+                clip: true;
+                if root.enabled && root.allowed(entry.index, root.choice-title) : ComboBox {
+                    x: root.gap / 2;
+                    width: parent.width - root.gap;
+                    y: (entry.height - self.height) / 2;
+                    model: root.choices;
+                    // 下拉内部会写入 current-value，滚动复用控件时主动同步当前行的值。
+                    private property <string> row-value: root.choice-values[entry.index];
+                    current-value: self.row-value;
+                    changed row-value => { self.current-value = self.row-value; }
+                    selected(value) => {
+                        if value != root.choice-values[entry.index] { root.row-choice(entry.index, self.current-index); }
+                    }
+                }
+                if !root.enabled || !root.allowed(entry.index, root.choice-title) : Text {
+                    text: root.choice-values[entry.index];
+                    overflow: elide;
+                    color: Theme.text; horizontal-alignment: center; vertical-alignment: center;
+                }
+                Rectangle { x: parent.width - Theme.line; width: Theme.line; background: Theme.border; }
+            }
+            if !root.compact : HorizontalLayout {
+                x: root.choice-width + root.gap;
+                width: self.preferred-width;
+                spacing: root.gap;
+                for name in root.actions : YlButton {
+                    text: root.label(entry.index, name);
+                    variant: YlButtonStyle.link;
+                    y: (entry.height - self.height) / 2;
+                    enabled: root.enabled && root.allowed(entry.index, name);
+                    clicked => { root.invoke(entry.index, name); }
+                }
+            }
+            if root.compact : YlButton {
+                text: "更多";
+                variant: YlButtonStyle.link;
+                width: parent.width - root.choice-width - root.gap;
+                x: root.choice-width;
+                y: (entry.height - self.height) / 2;
+                enabled: root.enabled;
+                clicked => {
+                    root.menu-row = entry.index;
+                    root.menu-y = body.y + entry.y + entry.height;
+                    popup.show();
+                }
+            }
+        }
+    }
+    Rectangle {
+        y: 0;
+        height: root.row-height;
+        background: Theme.bg;
+        if root.choices.length > 0 : Text {
+            x: 0; width: root.choice-width; text: root.choice-title; color: Theme.text;
+            horizontal-alignment: center; vertical-alignment: center;
+        }
+        if root.choices.length > 0 : Rectangle {
+            x: root.choice-width - Theme.line; width: Theme.line; background: Theme.border;
+        }
+        Text {
+            x: root.choice-width + root.gap; text: "操作"; color: Theme.text;
+            width: max(0, parent.width - self.x); horizontal-alignment: left;
+            font-size: Theme.rpx(14); vertical-alignment: center;
+        }
+        Rectangle { y: parent.height - Theme.line; height: Theme.line; background: Theme.border; }
+    }
+    Rectangle { x: 0; width: Theme.line; background: Theme.border; }
+    popup := PopupWindow {
+        width: max(Theme.rpx(156), options.preferred-width);
+        height: options.preferred-height;
+        x: root.width - self.width;
+        y: root.menu-y + self.height > root.height ? root.menu-y - root.row-height - self.height : root.menu-y;
+        close-policy: close-on-click-outside;
+        Card {
+            options := VerticalLayout {
+                padding: Theme.rpx(6);
+                for name in root.actions : YlButton {
+                    variant: YlButtonStyle.flat;
+                    text: root.label(root.menu-row, name);
+                    enabled: root.enabled && root.menu-row >= 0 && root.allowed(root.menu-row, name);
+                    clicked => {
+                        let row = root.menu-row;
+                        popup.close();
+                        root.menu-row = -1;
+                        root.invoke(row, name);
+                    }
+                }
+            }
+        }
+    }
+}

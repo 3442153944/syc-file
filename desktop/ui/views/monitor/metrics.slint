@@ -1,0 +1,23 @@
+import { ToolRow } from "@ui/components/page-layout.slint";
+// 指标顺序和单位由 Rust 快照确定，卡片按可用宽度平分空间。
+import { Theme, Card } from "@ui/theme.slint";
+import { PanelsBridge as B } from "@ui/panels/bridge.slint";
+
+export component Metrics inherits ToolRow {
+    spacing: Theme.rpx(12);
+    row-height: Theme.rpx(86);
+    for value in B.metrics : Card {
+        min-width: Theme.rpx(160);
+        horizontal-stretch: 1;
+        VerticalLayout {
+            padding: Theme.rpx(14);
+            Text {
+                text: value;
+                color: Theme.text;
+                font-size: Theme.rpx(16);
+                font-weight: 600;
+                overflow: elide;
+            }
+        }
+    }
+}

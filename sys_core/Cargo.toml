@@ -13,6 +13,9 @@ crate-type = ["staticlib", "rlib"]
 
 [features]
 default = []
+desktop_system_fonts = ["yl_table_core"]
+desktop_update = ["client_core", "dep:tempfile", "tokio/fs", "tokio/io-util"]
+client_core = ["dep:bytes", "dep:http-body", "dep:url", "upload", "dep:reqwest", "dep:rusqlite", "dep:ring", "dep:fs2", "dep:tokio-util", "dep:tokio-tungstenite", "dep:futures-util", "dep:base64"]
 yl_table_demo = ["yl_table_core"]
 upload = ["dep:tokio", "dep:uuid"]
 yl_table_core = ["dep:wgpu", "dep:glyphon", "dep:bytemuck", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
@@ -32,8 +35,20 @@ web-sys = { version = "0.3", features = ["HtmlCanvasElement", "OffscreenCanvas",
 
 # 浏览器只需表格核心，文件映射、系统信息和网络接口依赖留在原生目标。
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tempfile = { version = "3", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"], optional = true }
 uuid = { version = "1", features = ["v4"], optional = true }
+bytes = { version = "1", optional = true }
+http-body = { version = "1", optional = true }
+url = { version = "2", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart", "stream"], optional = true }
+rusqlite = { version = "0.32", features = ["bundled"], optional = true }
+ring = { version = "0.17", optional = true }
+fs2 = { version = "0.4", optional = true }
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"], optional = true }
+futures-util = { version = "0.3", features = ["sink"], optional = true }
+base64 = { version = "0.22", optional = true }
+tokio-util = { version = "0.7", optional = true }
 hex = "0.4"
 blake3 = { version = "1", features = ["rayon"] }
 memmap2 = "0.9"

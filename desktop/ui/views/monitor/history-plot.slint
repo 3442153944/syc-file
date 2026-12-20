@@ -1,0 +1,144 @@
+import { Theme, Card } from "@ui/theme.slint";
+import { PanelsBridge as B } from "@ui/panels/bridge.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { PlotBridge as P, PlotPoint } from "@ui/views/monitor/plot-bridge.slint";
+import { PlotMarker, PlotLegend } from "@ui/views/monitor/plot-series.slint";
+import { SystemBridge as S, ProcessLayer } from "@ui/views/monitor/system-bridge.slint";
+
+export component HistoryPlot inherits Card {
+    private property <bool> stacked: B.current == "Processes" && S.process-name == "" && S.cpu-layers.length > 0;
+    private property <bool> memory;
+    private property <[ProcessLayer]> layers: memory ? S.memory-layers : S.cpu-layers;
+    private property <[ProcessLayer]> no-layers;
+    private property <[color]> palette: [Theme.cpu-chart, Theme.memory-chart, Theme.primary, Theme.warning, Theme.danger, Theme.gradient, Theme.muted];
+    private property <bool> narrow: root.width < Theme.rpx(490);
+    private property <length> inset: Theme.rpx(root.narrow ? 10 : 16);
+    private property <length> heading: Theme.rpx(root.narrow ? 98 : 60);
+    private property <string> first-name: P.percent ? "CPU" : "上传";
+    private property <string> second-name: P.percent ? "内存" : "下载";
+    height: root.heading + Theme.rpx(282);
+    min-width: 0;
+
+    Text {
+        x: root.inset; y: 0;
+        height: root.narrow ? root.heading / 2 : root.heading;
+        text: B.current == "Processes" ? "进程资源趋势" : P.percent ? "系统状态趋势" : "网络流量趋势";
+        font-size: Theme.rpx(16); color: Theme.text; vertical-alignment: center;
+    }
+    HorizontalLayout {
+        width: self.preferred-width;
+        height: Theme.rpx(34);
+        x: root.narrow ? root.inset : parent.width - self.width - root.inset;
+        y: root.narrow ? root.heading / 2 : (root.heading - self.height) / 2;
+        spacing: Theme.rpx(3);
+        for days in [1, 3, 7, 30] : YlButton {
+            text: days + " 天";
+            variant: days == P.days ? YlButtonStyle.primary : YlButtonStyle.standard;
+            enabled: !B.busy;
+            clicked => { if days != P.days { P.range-changed(days); } }
+        }
+    }
+    Rectangle { height: Theme.line; y: root.heading; background: Theme.border; }
+    HorizontalLayout {
+        width: self.preferred-width; height: Theme.rpx(32);
+        x: parent.width - self.width - root.inset; y: root.heading + Theme.rpx(6);
+        spacing: Theme.rpx(14);
+        if !root.stacked : PlotLegend { title: root.first-name; ink: Theme.cpu-chart; }
+        if !root.stacked : PlotLegend { title: root.second-name; ink: Theme.memory-chart; }
+        if root.stacked : YlButton { text: "CPU"; variant: YlButtonStyle.tab; selected: !root.memory; clicked => { root.memory = false; } }
+        if root.stacked : YlButton { text: "内存"; variant: YlButtonStyle.tab; selected: root.memory; clicked => { root.memory = true; } }
+    }
+    graph := Rectangle {
+        x: Theme.rpx(P.percent ? 58 : 108);
+        y: root.heading + Theme.rpx(52);
+        width: max(Theme.line, parent.width - self.x - root.inset * 1.5);
+        height: Theme.rpx(190);
+        private property <bool> inspecting: mouse.has-hover && P.points.length > 0;
+        private property <int> index: self.inspecting ? P.nearest(mouse.mouse-x / self.width) : 0;
+        private property <PlotPoint> focus-point: P.points[self.index];
+        private property <length> focus-x: graph.width * graph.focus-point.x;
+        for level[i] in P.levels : Rectangle {
+            height: Theme.line;
+            y: parent.height * i / 5;
+            background: Theme.border;
+            Text {
+                x: -graph.x; width: graph.x - Theme.rpx(8);
+                height: Theme.rpx(18); y: -self.height / 2;
+                text: level; color: Theme.muted;
+                horizontal-alignment: right; vertical-alignment: center;
+                font-size: Theme.rpx(11);
+            }
+        }
+        // 时间轴按绘制宽度跳过中间标签，始终保留首尾。
+        for stamp[i] in P.times : Text {
+            private property <int> skip: graph.width > Theme.rpx(920) ? 1
+                : graph.width > Theme.rpx(480) ? 2 : graph.width > Theme.rpx(260) ? 4 : 8;
+            visible: mod(i, self.skip) == 0 && (i == 0 || P.points.length > 1);
+            x: clamp(graph.width * i / 8 - self.width / 2, 0, max(0, graph.width - self.width));
+            width: self.preferred-width; y: graph.height + Theme.rpx(7);
+            height: Theme.rpx(18); text: stamp; color: Theme.muted; font-size: Theme.rpx(11);
+        }
+        // Slint 缓存 source 绑定。尺寸、DPI、数据或主题变化才重新栅格化，
+        // 鼠标位置、提示框和快照选择不参与位图计算。
+        if P.points.length > 1 : Image {
+            private property <length> pixel: 1phx;
+            width: graph.width;
+            height: graph.height;
+            image-fit: fill;
+            source: P.raster(round(graph.width / self.pixel), round(graph.height / self.pixel),
+                1.6 * Theme.unit / self.pixel, P.points, root.stacked ? root.layers : root.no-layers, root.palette);
+        }
+        if P.points.length > 0 : Rectangle {
+            if graph.inspecting : Rectangle {
+                x: graph.focus-x;
+                width: Theme.line; background: Theme.muted;
+            }
+            if !root.stacked : PlotMarker {
+                ink: Theme.cpu-chart;
+                inspecting: graph.inspecting; point: graph.focus-point;
+            }
+            if !root.stacked : PlotMarker {
+                ink: Theme.memory-chart; second: true;
+                inspecting: graph.inspecting; point: graph.focus-point;
+            }
+        }
+        if P.points.length == 0 : Text {
+            text: B.busy ? "正在加载历史数据…" : "暂无历史采样";
+            color: Theme.muted; horizontal-alignment: center; vertical-alignment: center;
+        }
+        mouse := TouchArea {
+            clicked => { if root.stacked && graph.inspecting { S.pick-snapshot(graph.index); } }
+        }
+        if graph.inspecting && root.stacked : Card {
+            width: min(Theme.rpx(232), graph.width);
+            height: Theme.rpx(36 + 21 * root.layers.length);
+            x: clamp(graph.focus-x + self.width + root.inset < graph.width
+                ? graph.focus-x + root.inset : graph.focus-x - self.width - root.inset,
+                0, graph.width - self.width);
+            y: 0;
+            VerticalLayout {
+                padding: Theme.rpx(8);
+                Text { text: graph.focus-point.stamp; font-size: Theme.rpx(12); color: Theme.text; }
+                for layer[i] in root.layers : HorizontalLayout {
+                    spacing: Theme.rpx(6);
+                    Rectangle { width: Theme.rpx(8); height: self.width; y: (parent.height - self.height) / 2; background: root.palette[i]; }
+                    Text { text: layer.title; color: Theme.text; font-size: Theme.rpx(12); overflow: elide; horizontal-stretch: 1; min-width: 0; vertical-alignment: center; }
+                    Text { text: layer.labels[graph.index]; color: Theme.text; font-size: Theme.rpx(12); vertical-alignment: center; }
+                }
+            }
+        }
+        if graph.inspecting && !root.stacked : Card {
+            width: Theme.rpx(184); height: Theme.rpx(96);
+            x: clamp(graph.focus-x + self.width + root.inset < graph.width
+                ? graph.focus-x + root.inset : graph.focus-x - self.width - root.inset,
+                root.inset - graph.x, max(root.inset - graph.x, graph.width - self.width));
+            y: (graph.height - self.height) / 2;
+            VerticalLayout {
+                padding: Theme.rpx(10); spacing: Theme.rpx(4);
+                Text { text: graph.focus-point.stamp; font-size: Theme.rpx(13); color: Theme.text; }
+                PlotLegend { title: root.first-name; ink: Theme.cpu-chart; value: graph.focus-point.first-label; }
+                PlotLegend { title: root.second-name; ink: Theme.memory-chart; value: graph.focus-point.second-label; }
+            }
+        }
+    }
+}

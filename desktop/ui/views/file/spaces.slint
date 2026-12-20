@@ -1,0 +1,70 @@
+import { Theme } from "@ui/theme.slint";
+import { DataTable } from "@ui/components/data-table.slint";
+import { ToolRow } from "@ui/components/page-layout.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+
+export global SpacesBridge {
+    in-out property <int> revision;
+    in-out property <int> level;
+    in-out property <bool> pools;
+    in-out property <bool> busy;
+    in-out property <int> selected: -1;
+    in-out property <[[string]]> rows;
+    in-out property <[string]> choices;
+    in-out property <string> prompt;
+    in-out property <string> status;
+    callback actor(string, int);
+    callback request(bool, bool);
+    callback prepare(int, string);
+}
+
+// 下级空间与存储池独立于个人上传列表，管理按钮不复用个人空间的选中行。
+export component SpaceAdmin inherits VerticalLayout {
+    spacing: Theme.rpx(8);
+    min-width: 0;
+    init => { SpacesBridge.request(SpacesBridge.pools, false); }
+    ToolRow {
+        spacing: Theme.rpx(24);
+        YlButton {
+            variant: YlButtonStyle.tab;
+            text: "下级空间"; selected: !SpacesBridge.pools;
+            enabled: !SpacesBridge.busy;
+            clicked => { SpacesBridge.request(false, false); }
+        }
+        if SpacesBridge.level >= 3 : YlButton {
+            variant: YlButtonStyle.tab;
+            text: "存储池"; selected: SpacesBridge.pools;
+            enabled: !SpacesBridge.busy;
+            clicked => { SpacesBridge.request(true, false); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    DataTable {
+        min-height: Theme.rpx(224);
+        scroll-key: "space-admin-" + SpacesBridge.revision;
+        columns: SpacesBridge.pools ? ["名称", "状态"]
+            : ["账号", "级别", "存储位置", "已用", "额度", "到期时间", "状态"];
+        widths: SpacesBridge.pools ? [260, 110] : [145, 90, 150, 110, 110, 185, 100];
+        rows: SpacesBridge.rows;
+        selected <=> SpacesBridge.selected;
+        empty-text: SpacesBridge.busy ? "正在读取…" : SpacesBridge.pools ? "暂无存储池" : "暂无下级账号";
+        actions: ["启用", "停用"];
+        actions-enabled: !SpacesBridge.busy && SpacesBridge.prompt == "";
+        action-enabled(index, name) => {
+            return index >= 0 && index < SpacesBridge.choices.length && SpacesBridge.choices[index] == name;
+        }
+        row-selected(index) => { SpacesBridge.prepare(-1, ""); }
+        row-action(index, name) => { SpacesBridge.prepare(index, name); }
+    }
+    if SpacesBridge.prompt != "" : ToolRow {
+        Text { text: SpacesBridge.prompt; color: Theme.danger; vertical-alignment: center; horizontal-stretch: 1; }
+        YlButton { text: "取消"; clicked => { SpacesBridge.prepare(-1, ""); } }
+        YlButton {
+            variant: YlButtonStyle.primary; text: "确认"; enabled: !SpacesBridge.busy;
+            clicked => { SpacesBridge.request(SpacesBridge.pools, true); }
+        }
+    }
+    if SpacesBridge.status != "" : Text {
+        text: SpacesBridge.status; color: Theme.text; wrap: word-wrap;
+    }
+}

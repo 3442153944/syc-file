@@ -77,7 +77,7 @@ class QuickShareService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startedAt = android.os.SystemClock.elapsedRealtime()
         if (intent?.action == "stop") {
-            QuickShareController.cancelAll(); hide(); stopSelf(); return START_NOT_STICKY
+            hide(); stopSelf(); return START_NOT_STICKY
         }
         if (intent?.action == "hide") hide()
         val show = intent?.getBooleanExtra("overlay", false) == true && Settings.canDrawOverlays(this)
@@ -85,7 +85,7 @@ class QuickShareService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, QuickShareService::class.java).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentTitle("FileSync 快传").setContentText("点击查看队列与分享历史")
-            .setContentIntent(pending).setOngoing(true).addAction(Notification.Action.Builder(null, "暂停并关闭", stop).build()).build()
+            .setContentIntent(pending).setOngoing(true).addAction(Notification.Action.Builder(null, "关闭快传窗口", stop).build()).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(9031, notification,
             if (show || window != null) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else startForeground(9031, notification)
@@ -100,12 +100,12 @@ class QuickShareService : Service() {
                 catch (e: Exception) { QuickShareController.reportError(e.message ?: "导入失败") }
                 finally {
                     importing--
-                    if (importing == 0 && window == null && QuickShareController.tasks.value.none { it.running }) stopSelf()
+                    if (importing == 0 && window == null) stopSelf()
                 }
             }
         }
-        // 文件选择或暂存取消时也会退出空服务，活动任务则由队列观察器负责收尾。
-        scope.launch { delay(15_000); if (importing == 0 && window == null && QuickShareController.tasks.value.none { it.running }) stopSelfResult(startId) }
+        // 暂存完成后由统一传输服务管理通知，仅悬浮窗需要继续驻留。
+        scope.launch { delay(15_000); if (importing == 0 && window == null) stopSelfResult(startId) }
         return START_NOT_STICKY
     }
     private fun show() {
@@ -283,7 +283,7 @@ class QuickShareService : Service() {
     }
     private fun hide() { window?.let { manager.removeView(it) }; window = null; layout = null; details = null; overlayState.value = false }
     override fun onDestroy() { hide(); scope.cancel(); super.onDestroy() }
-    override fun onTimeout(startId: Int, fgsType: Int) { QuickShareController.cancelAll(); stopSelf() }
+    override fun onTimeout(startId: Int, fgsType: Int) { stopSelf() }
     companion object {
         private const val CHANNEL = "quick_share"
         private val overlayState = MutableStateFlow(false)

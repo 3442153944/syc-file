@@ -1,0 +1,49 @@
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { Theme } from "@ui/theme.slint";
+
+// 头像按钮显示登录身份并通知导航栏展开菜单。下拉列表和业务菜单共用主窗口内的弹层，
+// 避免切换应用、调整窗口宽度时留下独立的菜单窗口。
+export component AccountMenu inherits YlButton {
+    in property <string> username;
+    in property <string> initials;
+    in property <image> avatar;
+    in property <bool> compact;
+    variant: YlButtonStyle.flat;
+    height: Theme.rpx(36);
+    width: root.compact ? Theme.rpx(36) : Theme.rpx(96);
+    description: root.username + " 账号菜单";
+
+    // 图片尚未加载或加载失败时，保持头像区域尺寸不变。
+    Rectangle {
+        width: Theme.rpx(28);
+        height: Theme.rpx(28);
+        x: Theme.rpx(4);
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.rpx(14);
+        background: Theme.soft;
+        clip: true;
+        if root.avatar.width > 0 : Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.avatar;
+            image-fit: cover;
+        }
+        if root.avatar.width == 0 : Text {
+            text: root.initials;
+            color: Theme.brand;
+            font-size: Theme.rpx(14);
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    if !root.compact : Text {
+        x: Theme.rpx(40);
+        width: parent.width - self.x;
+        text: root.username;
+        overflow: elide;
+        font-size: Theme.rpx(14);
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+}

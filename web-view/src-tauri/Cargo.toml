@@ -1,0 +1,78 @@
+[package]
+name = "filesync-desktop"
+version = "0.1.0"
+description = "A Tauri App"
+authors = ["you"]
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "filesync_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+mesh_proxy = { package = "filesync-mesh-proxy", path = "../../filesync-cli/mesh-proxy" }
+encoding_rs = "0.8"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-global-shortcut = "2"
+# 单实例：再次启动（点 Dock 图标 / 应用菜单）时把已运行实例的主窗口叫出来，而不是再起一个进程。
+# 只在 release 构建里启用（见 lib.rs）：debug 与 release 的标识符相同，dev 启用会被已安装的实例"吃掉"。
+tauri-plugin-single-instance = "2"
+# 说明：曾经短暂把 tauri/tauri-plugin-dialog/tauri-plugin-global-shortcut 精确锁过版本，
+# 因为当时 cargo 解析出的 tauri-runtime-wry 2.10.1 + wry 0.54.2 这个组合编不过（缺
+# eval_script_with_callback 实现、闭包 Send+Sync 约束不满足）。后来验证过，那只是
+# 2.10.1 这一个具体版本的问题，tauri-runtime-wry 2.11.4（随当前 tauri 2.11.x 解出）
+# 已经修好了，所以改回宽松版本号即可，不需要精确锁定。
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+notify = "6"
+parking_lot = "0.12"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", features = ["multipart", "stream", "json"] }
+tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
+futures-util = "0.3"
+tokio-util = { version = "0.7", features = ["io"] }
+uuid = { version = "1", features = ["v4"] }
+sha2 = "0.10"
+blake3 = "1.5"
+hex = "0.4"
+serde_yaml = "0.9"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+arboard = "3.6.1"
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service", "crypto-rust"] }
+# 共享操作内核：文件校验、上传执行、会话恢复和多路径调度均由 sys_core 维护。
+# chunked_uploader.rs 只适配本机 HTTP、配置、日志与取消策略。
+sys_core = { path = "../../sys_core", features = ["client_core"] }
+
+
+# 剪贴板文件路径读取（CF_HDROP）：粘贴快传对大文件走原路径零拷贝上传。
+# 仅 Windows 需要；其它平台 clipboard_file_paths 返回空，前端回退字节路径。
+[target.'cfg(windows)'.dependencies]
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1.20", features = ["client-legacy", "client-proxy", "client-proxy-system", "http1", "tokio"] }
+hyper-tls = "0.6"
+tokio-native-tls = "0.3"
+tower-service = "0.3"
+windows-sys = { version = "0.59", features = [
+    "Win32_System_IO",
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_System_DataExchange",
+    "Win32_UI_Shell",
+] }
+
+[dev-dependencies]
+base64 = "0.23"
+minisign-verify = "0.3"

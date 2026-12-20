@@ -10,7 +10,7 @@
 | 端 | 技术 | 同步角色 |
 |---|---|---|
 | 后端 `new_server/` | Go 1.25 + Gin + GORM；Rust 内核 `sys_core`，兼容静态库 `sync_core`（cgo） | 编排：接收上报 → 冲突检测 → 派发任务 |
-| 桌面端 `filesync-desktop/` | Tauri 2 + Vue 3 + Naive UI + Rust；Windows 为主，Linux（deb）可构建 | 双向（notify watcher） |
+| Web 与旧版桌面端 `web-view/` | Tauri 2 + Vue 3 + Naive UI + Rust；Windows 为主，Linux（deb）可构建 | 双向（notify watcher） |
 | Android `Android/` | Kotlin + Compose；Rust JNI（`sync_core_jni`） | 双向（inotify 递归 watcher） |
 | 鸿蒙 `harmony/` | ArkTS + ArkUI；Rust NAPI（`libfilecore.so`） | 仅下行 download_only（无 root、无监听） |
 
@@ -39,7 +39,7 @@
 
 **关键配置**（`new_server/config/config.yaml`，含密码，不入库）：`file.allowed_paths: ["/mnt/data"]`、`storage.base_path: file_sync`、`sync.sync_catalogue`、`share.temp_path`、`quick_share.base_path` 均指向 `/mnt/data/file_sync/*`；`supervisor.enabled: true`。
 
-**开发工作流**（`.vscode/`）：后端 F5 = 构建 sync_core → 停系统服务释放 8991 → 调试，结束自动恢复服务；发布 = `new_server/deploy.sh`（构建 → 原子替换 `syc-file`，上一版留作 `syc-file.prev` → `systemctl restart syc-file` → 健康检查，失败自动回滚；端口被 F5 调试进程占着时直接中止；运行配置「部署: 后端 (本机 systemd)」），仅需要原地编译时用 `build.sh`；Web 前端 `filesync-desktop/scripts/deploy-web.sh`（构建后拷进 nginx 站点目录），Linux 桌面端 `scripts/install-linux-desktop.sh`（构建 deb 并 apt 安装）；sync_core 构建 `new_server/sync_core/build.sh`（Linux）/ `build.ps1`（Windows）。Linux 前置：Rust + gcc，Go 在 `/usr/local/go/bin`，GOPROXY=goproxy.cn。桌面端 CI：`.github/workflows/desktop-build.yml`（Win/mac/Linux 矩阵）。
+**开发工作流**（`.vscode/`）：后端 F5 = 构建 sync_core → 停系统服务释放 8991 → 调试，结束自动恢复服务；发布 = `new_server/deploy.sh`（构建 → 原子替换 `syc-file`，上一版留作 `syc-file.prev` → `systemctl restart syc-file` → 健康检查，失败自动回滚；端口被 F5 调试进程占着时直接中止；运行配置「部署: 后端 (本机 systemd)」），仅需要原地编译时用 `build.sh`；Web 前端 `web-view/scripts/deploy-web.sh`（构建后拷进 nginx 站点目录），Linux 桌面端 `scripts/install-linux-desktop.sh`（构建 deb 并 apt 安装）；sync_core 构建 `new_server/sync_core/build.sh`（Linux）/ `build.ps1`（Windows）。Linux 前置：Rust + gcc，Go 在 `/usr/local/go/bin`，GOPROXY=goproxy.cn。桌面端 CI：`.github/workflows/desktop-build.yml`（Win/mac/Linux 矩阵）。
 
 **一体镜像（Docker，开发中，暂不用于线上）**：`new_server/Dockerfile` 把 Go 后端 + MySQL 8.0 + Redis 打进一个镜像（不含 nginx），构建统一用 `bash new_server/docker/build.sh`（VS Code 运行配置「构建: 后端 Docker 镜像」）。首次启动由 `docker/entrypoint.sh` 生成随机 DB / Redis 密码并从范例生成 `/data/config/config.yaml`，之后改配置只需编辑数据卷再重启；默认端口 9999（改 `server.port` + `-p`）；`SYC_MODE=prod` 固定在镜像里（Gin release、不读旧 key.yaml、不托管 frpc/ddns-go），开发直接启动默认 `dev`，行为不变。
 
@@ -216,7 +216,7 @@ Viper 读 `config/config.yaml` + `AutomaticEnv`。段：db / redis(含 password)
 
 ---
 
-## 4. 桌面端（`filesync-desktop/`）
+## 4. Web 与旧版桌面端（`web-view/`）
 
 - **网络分层**：`src/api/*Api.ts` 做 `isTauri()` 分支——Tauri → `invoke` → Rust command → reqwest；Web 模式 → `http.ts` fetch。token / device_id 经 `platform.ts` 读写；Rust 侧 `SyncConfig`（`Arc<RwLock>`）持有 server_url / token / 节点列表。
 - **路由全部由服务器下发**：前端只内置 `/login` `/register` `/reset` `/init`（初始化向导）和 Home 布局壳，其余页面由路由守卫在登录后拉 `GET /v1/routes` 并 `router.addRoute` 动态注册（`router/dynamic.ts`、`store/useRouteStore.ts`）。页面代码仍在客户端，服务器下发的 `component` 是客户端页面注册表（`import.meta.glob('views/**/*.vue')`）的 key——服务器管入口 / 标题 / 顺序 / 可见级别，客户端缺组件的条目被忽略；新增页面 = 客户端加 `.vue` + 服务端 `system/catalog.go` 加一行（缺失才播种，管理员改过的不会被覆盖）。路由表带版本号，5 分钟刷新一次，拉取失败回退本地缓存（按用户隔离）。菜单由路由表生成，网页端与桌面端共用。

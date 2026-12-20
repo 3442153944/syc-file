@@ -1,0 +1,39 @@
+import { Theme, Card } from "@ui/theme.slint";
+import { Icons } from "@ui/assets/icons.slint";
+
+// 通知叠在页面上方，不影响导航或表格布局。连续消息重新计时。
+export component YlMessage inherits Card {
+    in-out property <string> message;
+    in property <length> available;
+    private property <bool> failed: message.starts-with("失败") || message.ends-with("失败")
+        || message.starts-with("无法") || message.ends-with("不可用");
+    private property <bool> success: !failed && (message.ends-with("成功") || message.ends-with("完成")
+        || message.ends-with("已复制") || message.ends-with("复制链接"));
+    width: min(available - Theme.rpx(24), max(Theme.rpx(140), caption.preferred-width + Theme.rpx(62)));
+    height: max(Theme.rpx(42), caption.preferred-height + Theme.rpx(18));
+    x: (available - self.width) / 2;
+    y: Theme.rpx(12);
+    drop-shadow-blur: Theme.rpx(18);
+    drop-shadow-offset-y: Theme.rpx(4);
+    drop-shadow-color: Theme.auth-shadow;
+    changed message => { if root.message != "" { timer.restart(); } }
+    timer := Timer {
+        interval: root.failed ? 5500ms : 3200ms;
+        running: root.message != "" && !area.has-hover;
+        triggered => { root.message = ""; }
+    }
+    Image {
+        x: Theme.rpx(16); width: Theme.rpx(16); height: self.width;
+        y: (parent.height - self.height) / 2;
+        source: root.failed ? @image-url("@ui/assets/fa/TimesCircle.svg")
+            : root.success ? Icons.done : @image-url("@ui/assets/fa/InfoCircle.svg");
+        colorize: root.failed ? Theme.danger : root.success ? Theme.primary : Theme.cpu-chart;
+        image-fit: contain;
+    }
+    caption := Text {
+        x: Theme.rpx(42); width: parent.width - self.x - Theme.rpx(16);
+        text: root.message; color: Theme.text; font-size: Theme.rpx(13);
+        vertical-alignment: center; wrap: word-wrap; overflow: elide;
+    }
+    area := TouchArea { clicked => { root.message = ""; } }
+}

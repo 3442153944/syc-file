@@ -46,7 +46,7 @@ open class QuickShareActivity : ComponentActivity() {
     }
     protected fun import(uris: List<Uri>, after: () -> Unit = {}) {
         lifecycleScope.launch {
-            try { QuickShareService.start(this@QuickShareActivity); QuickShareController.importUris(uris) }
+            try { QuickShareController.importUris(uris) }
             catch (e: Exception) { Toast.makeText(this@QuickShareActivity, e.message ?: "无法接收文件", Toast.LENGTH_LONG).show() }
             finally { after() }
         }

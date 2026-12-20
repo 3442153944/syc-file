@@ -1,0 +1,20 @@
+import { Theme } from "@ui/theme.slint";
+
+// 状态标签按语义色生成底色和描边，文字不参与按钮交互。
+export component YlTag inherits Rectangle {
+    in property <string> text;
+    in property <color> ink: Theme.muted;
+    width: caption.preferred-width + Theme.rpx(14);
+    height: Theme.rpx(22);
+    background: ink.transparentize(0.91);
+    border-width: Theme.line;
+    border-color: ink.transparentize(0.62);
+    border-radius: Theme.rpx(4);
+    caption := Text {
+        text: root.text;
+        color: root.ink;
+        font-size: Theme.rpx(12);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

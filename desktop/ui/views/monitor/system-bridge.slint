@@ -1,0 +1,28 @@
+export struct Volume { title: string, capacity: string, percent: float }
+export struct ProcessLayer { title: string, heights: [float], labels: [string] }
+
+// 概览快照不随下方子页切换销毁，避免分页、搜索时丢失上一帧。
+export global SystemBridge {
+    in-out property <bool> live;
+    in-out property <bool> busy;
+    in-out property <int> revision;
+    in-out property <string> status;
+    in-out property <string> cpu;
+    in-out property <float> cpu-usage;
+    in-out property <[float]> cores;
+    in-out property <string> load;
+    in-out property <float> memory-usage;
+    in-out property <string> memory;
+    in-out property <string> swap;
+    in-out property <[string]> host;
+    in-out property <[Volume]> volumes;
+    in-out property <int> process-revision;
+    in-out property <string> process-name;
+    in-out property <string> process-status;
+    callback sample();
+    in-out property <[ProcessLayer]> cpu-layers;
+    in-out property <[ProcessLayer]> memory-layers;
+    in-out property <string> snapshot;
+    callback pick-snapshot(int);
+    callback all-processes();
+}

@@ -76,7 +76,14 @@ func HandlerFuncUpdateUserInfo(db *gorm.DB, redisClient *redis.Client) gin.Handl
 			return
 		}
 
-		c.JSON(http.StatusOK, gin.H{"code": 200, "message": "更新成功", "data": nil})
+		// 仅回传本次已写入的公开字段。头像沿用登录接口的相对路径，由客户端按当前节点解析。
+		changed := gin.H{}
+		for _, key := range []string{"username", "email", "phone", "avatar"} {
+			if value, ok := updates[key]; ok {
+				changed[key] = value
+			}
+		}
+		c.JSON(http.StatusOK, gin.H{"code": 200, "message": "更新成功", "data": changed})
 	}
 }
 

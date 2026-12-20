@@ -1,0 +1,256 @@
+import { Theme } from "@ui/theme.slint";
+import { AppLogo } from "@ui/components/app-logo.slint";
+import { Icons } from "@ui/assets/icons.slint";
+import { Nodes, NodeButton } from "@ui/components/node-switcher/index.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { AccountMenu } from "@ui/home/components/account-menu.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export struct Entry { title: string, page: string }
+export struct Group { title: string, items: [Entry], direct: string }
+
+component MenuItem inherits YlButton {
+    in property <string> title;
+    in property <bool> danger;
+    variant: YlButtonStyle.flat;
+    description: root.title;
+    height: Theme.rpx(38);
+    block: true;
+    Text {
+        x: Theme.rpx(12);
+        width: parent.width - 2 * self.x;
+        text: root.title;
+        vertical-alignment: center;
+        overflow: elide;
+        color: root.danger ? Theme.danger : root.hovered || root.selected ? Theme.primary : Theme.text;
+    }
+}
+
+// 导航层铺满工作区，只有顶栏和展开的菜单接收点击。菜单在窗口内绘制，
+// 竖屏下列表过长时单独滚动，避免被窗口边界截断。
+export component Navigation inherits Rectangle {
+    in property <[Group]> menus;
+    in property <[Entry]> account-entries;
+    in property <string> username;
+    in property <string> initials;
+    in property <image> avatar;
+    in property <string> server;
+    in property <int> selected-group: -1;
+    in property <string> page;
+    in property <int> scheme;
+    in property <bool> transfers;
+    callback action(string);
+    out property <length> bar-height: Theme.rpx(60);
+    private property <bool> narrow: root.width < Theme.rpx(600);
+    private property <bool> collapsed: root.width < Theme.rpx(480 + 90 * root.menus.length);
+    private property <bool> expanded;
+    private property <bool> all-groups;
+    private property <length> anchor;
+    private property <[Entry]> entries;
+    // 记录当前鼠标所在的按钮，避免切换相邻分组时前一个按钮的离开事件误关新菜单。
+    private property <int> hovered-trigger: -1;
+    private property <bool> mouse-open;
+    function track(id: int, inside: bool) {
+        if inside {
+            root.hovered-trigger = id;
+            if Nodes.hover-open { Nodes.open(0); }
+        } else if root.hovered-trigger == id {
+            root.hovered-trigger = -1;
+        }
+    }
+
+    changed width => { root.expanded = false; }
+    changed height => { root.expanded = false; }
+
+    function choose(page: string) {
+        root.expanded = false;
+        root.action(page);
+    }
+    function show-list(items: [Entry], left: length) {
+        root.mouse-open = root.hovered-trigger >= 0;
+        root.entries = items;
+        root.anchor = left;
+        root.all-groups = false;
+        root.expanded = true;
+    }
+    function show-groups(left: length) {
+        root.mouse-open = root.hovered-trigger >= 0;
+        root.anchor = left;
+        root.all-groups = true;
+        root.expanded = true;
+    }
+
+    bar := Rectangle {
+        y: 0;
+        height: root.bar-height;
+        background: Theme.surface;
+        Rectangle { y: parent.height - Theme.line; height: Theme.line; background: Theme.border; }
+        HorizontalLayout {
+            padding-left: Theme.rpx(root.narrow ? 6 : 16);
+            padding-right: Theme.rpx(root.narrow ? 6 : 16);
+            spacing: Theme.rpx(root.narrow ? 2 : 4);
+            if !root.narrow : AppLogo {
+                width: Theme.rpx(50);
+                y: (bar.height - self.height) / 2;
+            }
+            if root.collapsed : YlButton {
+                variant: YlButtonStyle.icon-only;
+                width: Theme.rpx(36);
+                y: (bar.height - self.height) / 2;
+                icon: Icons.menu;
+                description: "业务菜单";
+                changed hovered => {
+                    root.track(root.menus.length, self.hovered);
+                    if self.hovered { root.show-groups(self.absolute-position.x); }
+                }
+                clicked => { root.show-groups(self.absolute-position.x); }
+            }
+            if !root.collapsed : HorizontalLayout {
+                for group[i] in root.menus : YlButton {
+                    variant: YlButtonStyle.navigation;
+                    height: Theme.rpx(36);
+                    y: (bar.height - self.height) / 2;
+                    text: group.title;
+                    selected: root.selected-group == i;
+                    changed hovered => {
+                        root.track(i, self.hovered);
+                        if self.hovered {
+                            if group.direct == "" { root.show-list(group.items, self.absolute-position.x); }
+                            else { root.expanded = false; }
+                        }
+                    }
+                    clicked => {
+                        if group.direct != "" { root.choose(group.direct); }
+                        else { root.show-list(group.items, self.absolute-position.x); }
+                    }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            node-trigger := NodeButton {
+                y: (bar.height - self.height) / 2;
+                server: root.server;
+                compact: root.narrow;
+                changed hovered => {
+                    if self.hovered && Nodes.panel == 0 {
+                        root.expanded = false;
+                        self.show();
+                        Nodes.hover-open = true;
+                    }
+                }
+            }
+            if root.transfers && !root.narrow : YlButton {
+                variant: YlButtonStyle.icon-only;
+                width: Theme.rpx(36);
+                y: (bar.height - self.height) / 2;
+                description: "传输列表";
+                icon: Icons.transfer;
+                clicked => { root.choose("TransferList"); }
+            }
+            YlButton {
+                variant: YlButtonStyle.icon-only;
+                width: Theme.rpx(36);
+                y: (bar.height - self.height) / 2;
+                description: "切换主题";
+                icon: root.scheme == 0 ? Icons.system : root.scheme == 1 ? Icons.sun : Icons.moon;
+                clicked => { root.choose("theme"); }
+            }
+            AccountMenu {
+                y: (bar.height - self.height) / 2;
+                compact: root.narrow;
+                username: root.username;
+                initials: root.initials;
+                avatar: root.avatar;
+                changed hovered => {
+                    root.track(root.menus.length + 1, self.hovered);
+                    if self.hovered { root.show-list(root.account-entries, self.absolute-position.x + self.width - root.menu-width); }
+                }
+                clicked => { root.show-list(root.account-entries, self.absolute-position.x + self.width - root.menu-width); }
+            }
+            YlButton {
+                variant: YlButtonStyle.icon-only;
+                width: Theme.rpx(36);
+                y: (bar.height - self.height) / 2;
+                description: "系统设置";
+                icon: Icons.settings;
+                clicked => { root.choose("settings"); }
+            }
+        }
+    }
+
+    Timer {
+        interval: 220ms;
+        running: Nodes.hover-open && !node-trigger.hovered && !Nodes.over-panel;
+        triggered => { Nodes.open(0); }
+    }
+    private property <length> menu-width: min(root.width * 0.92, Theme.rpx(236));
+    if root.expanded : Rectangle {
+        // 键盘和触屏打开时保留点外部关闭。悬停打开时不遮挡页面和相邻入口。
+        if !root.mouse-open : TouchArea {
+            y: root.bar-height;
+            height: parent.height - self.y;
+            clicked => { root.expanded = false; }
+        }
+        // 给鼠标从按钮经过顶栏留白进入下拉项留出时间。
+        Timer {
+            interval: 220ms;
+            running: root.mouse-open && root.hovered-trigger < 0 && !menu-area.has-hover;
+            triggered => { root.expanded = false; }
+        }
+        Rectangle {
+            width: root.menu-width;
+            x: clamp(root.anchor, Theme.rpx(6), parent.width - self.width - Theme.rpx(6));
+            y: root.bar-height;
+            height: min(parent.height - self.y - Theme.rpx(8), list.preferred-height);
+            background: Theme.surface;
+            border-radius: Theme.rpx(7);
+            border-width: Theme.line;
+            border-color: Theme.border;
+            drop-shadow-color: Theme.shadow;
+            drop-shadow-blur: Theme.rpx(14);
+            menu-area := TouchArea {
+                scroll := ScrollView {
+                    content-width: self.visible-width;
+                    content-height: list.preferred-height;
+                    list := VerticalLayout {
+                        width: scroll.visible-width;
+                        height: self.preferred-height;
+                        padding: Theme.rpx(6);
+                        if root.all-groups : VerticalLayout {
+                            for group in root.menus : VerticalLayout {
+                                if group.direct != "" : MenuItem {
+                                    title: group.title;
+                                    selected: root.page == group.direct;
+                                    clicked => { root.choose(group.direct); }
+                                }
+                                if group.items.length > 0 : Text {
+                                    text: group.title;
+                                    height: Theme.rpx(30);
+                                    color: Theme.muted;
+                                    vertical-alignment: center;
+                                    font-size: Theme.rpx(12);
+                                }
+                                for entry in group.items : MenuItem {
+                                    title: entry.title;
+                                    selected: entry.page == root.page;
+                                    clicked => { root.choose(entry.page); }
+                                }
+                            }
+                            if root.narrow && root.transfers : MenuItem {
+                                title: "传输列表";
+                                clicked => { root.choose("TransferList"); }
+                            }
+                        }
+                        if !root.all-groups : VerticalLayout {
+                            for entry in root.entries : MenuItem {
+                                title: entry.title;
+                                selected: entry.page == root.page;
+                                danger: entry.page == "logout";
+                                clicked => { root.choose(entry.page); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

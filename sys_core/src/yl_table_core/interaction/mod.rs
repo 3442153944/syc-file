@@ -14,6 +14,13 @@ use std::collections::BTreeMap;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
+/// 可见单元格的标签底色和前景色，独立于选中和悬停时整行的配色。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellTag {
+    pub background: [u8; 3],
+    pub foreground: [u8; 3],
+}
+
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 pub struct Grid {
     rows: u32,
@@ -31,6 +38,11 @@ pub struct Grid {
     revision: u64,
     anchor: (u32, u32),
     focus: (u32, u32),
+    // 像素列表按行选择，不显示编辑表格默认的首格焦点框。
+    pub(super) show_cell_focus: bool,
+    pub(super) row_icons: std::sync::Arc<[u32]>,
+    // 两种底色按数据行号交替，不为每个离屏行创建样式记录。
+    pub(super) row_colors: [[u8; 3]; 2],
     // 初始内容由宿主按需提供。一百万个逻辑单元格只为实际修改的内容分配存储。
     // 控件标识与显示文本分开保存，复制时不会混入步进按钮或开关图标。
     cursors: BTreeMap<String, String>,
@@ -84,6 +96,9 @@ impl Grid {
             revision: 0,
             anchor: (0, 0),
             focus: (0, 0),
+            show_cell_focus: true,
+            row_icons: Default::default(),
+            row_colors: [[255; 3], [247, 249, 252]],
             cursors: BTreeMap::new(),
             errors: BTreeMap::new(),
             controls: BTreeMap::new(),
@@ -278,7 +293,27 @@ impl Grid {
         &self,
         renderer: &mut target::Target,
         numeric: bool,
+        source: impl FnMut(u32, u32) -> Result<String, E>,
+    ) -> Result<(), E> {
+        self.paint_with_tags(renderer, numeric, source, |_, _, _| None)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn paint_tagged<E>(
+        &self,
+        renderer: &mut super::TableRenderer,
+        source: impl FnMut(u32, u32) -> Result<String, E>,
+        tag: impl Fn(u32, u32, &str) -> Option<CellTag>,
+    ) -> Result<(), E> {
+        self.paint_with_tags(&mut target::Target::Gpu(renderer), false, source, tag)
+    }
+
+    fn paint_with_tags<E>(
+        &self,
+        renderer: &mut target::Target,
+        numeric: bool,
         mut source: impl FnMut(u32, u32) -> Result<String, E>,
+        tag: impl Fn(u32, u32, &str) -> Option<CellTag>,
     ) -> Result<(), E> {
         let [w, h] = match renderer {
             target::Target::Gpu(g) => g.size(),
@@ -309,7 +344,7 @@ impl Grid {
                 } else {
                     (source(r, c)?, numeric)
                 };
-                self.paint_one(renderer, r, c, r, c, text, split, b);
+                self.paint_one(renderer, r, c, r, c, text, split, b, &tag);
                 Ok(())
             });
         }
@@ -348,6 +383,7 @@ impl Grid {
                         w as i32,
                         h as i32,
                     ],
+                    &tag,
                 );
             }
         }
@@ -363,6 +399,7 @@ impl Grid {
         text: String,
         split: bool,
         b: [i32; 8],
+        tag: &impl Fn(u32, u32, &str) -> Option<CellTag>,
     ) {
         let (top, left, bottom, right) = self.range();
         let inside = (top..=bottom).contains(&r) && (left..=right).contains(&c);
@@ -370,13 +407,11 @@ impl Grid {
             [230, 241, 255]
         } else if r == 0 {
             [239, 243, 249]
-        } else if r % 2 == 1 {
-            [255; 3]
         } else {
-            [247, 249, 252]
+            self.row_colors[((r - 1) % 2) as usize]
         };
         let mut text = text;
-        let decoration = self.decoration(
+        let mut decoration = self.decoration(
             r,
             c,
             b,
@@ -389,6 +424,16 @@ impl Grid {
         } else {
             self.control_kind(r, c)
         };
+        // 显式装饰和控件优先，状态标签不覆盖进度条、打勾或原有图层。
+        if r != 0 && kind == 0 && decoration.progress.is_none()
+            && decoration.tag[3] == 0 && !text.is_empty()
+        {
+            if let Some(tag) = tag(r, c, &text) {
+                let [red, green, blue] = tag.background;
+                decoration.tag = [red, green, blue, 255];
+                decoration.ink = Some(tag.foreground);
+            }
+        }
         renderer.set_box(
             i,
             j,
@@ -397,7 +442,7 @@ impl Grid {
             kind,
             self.error_color(r, c),
             b,
-            self.focus == (r, c),
+            self.show_cell_focus && self.focus == (r, c),
             self.alignment(r, c, kind),
             decoration,
         );

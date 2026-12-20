@@ -1,0 +1,11 @@
+import { Theme } from "@ui/theme.slint";
+import { LibraryAction } from "@ui/library/action.slint";
+
+export component ActiveActions inherits HorizontalLayout {
+    horizontal-stretch: 0;
+    spacing: Theme.rpx(8);
+    LibraryAction { text: "暂停"; command: "pause"; requires-selection: true; }
+    LibraryAction { text: "继续"; command: "resume"; requires-selection: true; }
+    LibraryAction { text: "取消任务"; command: "cancel"; requires-selection: true; }
+    LibraryAction { text: "复制快传链接"; command: "job-link"; requires-selection: true; }
+}

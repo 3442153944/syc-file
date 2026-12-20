@@ -1,0 +1,33 @@
+import { Theme } from "@ui/theme.slint";
+
+// 输入是从旧到新的归一化读数。按相邻两点绘制，不为缺失样本补零。
+export component TrendLine inherits Rectangle {
+    in property <[float]> samples;
+    in property <color> ink: Theme.primary;
+    private property <length> radius: Theme.rpx(2);
+    private property <length> span: max(0, root.width - 2 * root.radius);
+    private property <length> range-height: max(0, root.height - 2 * root.radius);
+    private property <length> step: root.span / max(1, root.samples.length - 1);
+
+    // Slint 1.19 尚不能在 Path 内循环 LineTo，每段只占自身宽度。
+    for i in max(0, root.samples.length - 1) : Path {
+        x: root.radius + i * root.step;
+        y: root.radius;
+        width: root.step;
+        height: root.range-height;
+        // 保留原始坐标，避免自动缩放扣除描边后把窄于线宽的线段压成零宽。
+        fit: ImageFit.preserve;
+        stroke: root.ink;
+        stroke-width: 1.5 * Theme.unit;
+        MoveTo { x: 0; y: (1 - root.samples[i]) * root.range-height / Theme.line; }
+        LineTo { x: root.step / Theme.line; y: (1 - root.samples[i + 1]) * root.range-height / Theme.line; }
+    }
+    if root.samples.length > 0 : Rectangle {
+        width: 2 * root.radius;
+        height: self.width;
+        x: root.span;
+        y: root.range-height * (1 - root.samples[root.samples.length - 1]);
+        border-radius: root.radius;
+        background: root.ink;
+    }
+}

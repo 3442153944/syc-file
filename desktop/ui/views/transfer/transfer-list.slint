@@ -1,0 +1,14 @@
+import { ToolRow } from "@ui/components/page-layout.slint";
+import { Theme } from "@ui/theme.slint";
+import { LibraryAction } from "@ui/library/action.slint";
+import { LibraryBridge } from "@ui/library/bridge.slint";
+
+export component TransferTabs inherits ToolRow {
+    spacing: Theme.rpx(6);
+    LibraryAction { text: "本次传输"; command: "active"; selected: LibraryBridge.mode == "active"; }
+    LibraryAction { text: "下载历史"; command: "history"; selected: LibraryBridge.mode == "history"; }
+    LibraryAction { text: "同步任务"; command: "tasks"; selected: LibraryBridge.mode == "tasks"; }
+    LibraryAction { text: "冲突待办"; command: "conflicts"; selected: LibraryBridge.mode == "conflicts"; }
+    Rectangle { horizontal-stretch: 1; }
+    if LibraryBridge.mode == "tasks": LibraryAction { text: "清理已完成/失败"; command: "clear"; }
+}

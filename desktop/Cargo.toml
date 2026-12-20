@@ -1,0 +1,72 @@
+[package]
+name = "filesync-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "unstable-winit-030", "renderer-software", "compat-1-18", "software-renderer-systemfonts"] }
+sys_core = { path = "../sys_core", features = ["client_core", "desktop_system_fonts", "desktop_update"] }
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", features = ["sink"] }
+
+serde = {version = "1", features = ["derive"]}
+serde_json = "1"
+uuid = {version = "1", features = ["v4"]}
+reqwest = {version = "0.12", default-features = false, features = ["json","rustls-tls","multipart","stream"]}
+rfd = "0.15"
+resvg = { version = "0.49", default-features = false }
+notify = "6.1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+tempfile = "3"
+arboard = {version = "3", default-features = false}
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_Graphics_Gdi", "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+tauri-winres = "0.3.6"
+
+# 发布包剔除调试信息并跨模块消除未使用代码，保留开发构建的调试能力。
+[profile.release]
+strip = "debuginfo"
+lto = "thin"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "net", "io-util"] }
+
+# 关闭这两个 C 依赖的调试信息，避免 cc-rs 传入 /Z7 导致 MSVC 报 D8050。
+[profile.dev.package.ring]
+debug = false
+
+[profile.dev.package.libsqlite3-sys]
+debug = false
+
+# IDE 调试时保留业务代码的调试能力，单独优化软件光栅化、字体布局和窗口合成。
+[profile.dev.package.i-slint-renderer-software]
+opt-level = 3
+
+[profile.dev.package.i-slint-core]
+opt-level = 2
+
+[profile.dev.package.i-slint-backend-winit]
+opt-level = 2
+
+# 让 IDE 调试时的字形布局与 GPU 指令处理也启用优化，保留业务代码的断点调试。
+[profile.dev.package.cosmic-text]
+opt-level = 2
+
+[profile.dev.package.glyphon]
+opt-level = 2
+
+[profile.dev.package.wgpu-core]
+opt-level = 2

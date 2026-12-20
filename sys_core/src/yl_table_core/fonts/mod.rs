@@ -8,33 +8,52 @@ use std::sync::Arc;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
-const DEFAULT: &str = "YLTableDemo";
-const MONO: &str = "Fira Mono";
-const CHINESE: &[u8] = include_bytes!("YLTableDemo.ttf");
-const LATIN: &[u8] = include_bytes!("FiraMono-Medium.ttf");
+// 只给网页和独立示例编入演示字库。桌面发行版不携带这些字节。
+#[cfg(any(target_arch = "wasm32", not(feature = "desktop_system_fonts")))]
+const BUILTINS: &[&str] = &["YLTableDemo", "Fira Mono"];
+#[cfg(all(not(target_arch = "wasm32"), feature = "desktop_system_fonts"))]
+const BUILTINS: &[&str] = &[];
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
+#[derive(Clone)]
 pub struct FontLibrary {
     db: Database,
     selected: String,
 }
 
 impl FontLibrary {
-    /// 系统字库或宿主字体服务可直接交出数据库。已有字体优先，内置中文用于缺字回退。
+    /// 宿主提供字库时复用已有索引。只在首次创建桌面字库时扫描系统字体。
     pub fn from_database(mut db: Database) -> Self {
-        for bytes in [CHINESE, LATIN] {
-            // 借用编译进模块的静态数据，避免在每个绘制分区再复制一份完整字体。
+        #[cfg(all(not(target_arch = "wasm32"), feature = "desktop_system_fonts"))]
+        if db.faces().next().is_none() {
+            db.load_system_fonts();
+        }
+        #[cfg(any(target_arch = "wasm32", not(feature = "desktop_system_fonts")))]
+        for bytes in [include_bytes!("YLTableDemo.ttf").as_slice(), include_bytes!("FiraMono-Medium.ttf").as_slice()] {
             db.load_font_source(Source::Binary(Arc::new(bytes)));
         }
-        Self {
-            db,
-            selected: DEFAULT.into(),
+        let mut library = Self { db, selected: String::new() };
+        for family in BUILTINS.iter().copied().chain([
+            "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC",
+            "PingFang SC", "WenQuanYi Micro Hei", "Segoe UI", "DejaVu Sans",
+        ]) {
+            if library.select(family).is_ok() { break; }
         }
+        library
     }
 
     pub fn into_system(mut self) -> FontSystem {
-        self.db.set_sans_serif_family(self.selected);
+        if !self.selected.is_empty() { self.db.set_sans_serif_family(self.selected); }
         FontSystem::new_with_locale_and_db("zh-CN".into(), self.db)
+    }
+
+    /// 原生宿主可借用静态字体。克隆字体数据库只复制索引并共享底层字节。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn register_static(&mut self, bytes: &'static [u8]) -> Result<(), String> {
+        if self.db.load_font_source(Source::Binary(Arc::new(bytes))).is_empty() {
+            return Err("静态字体没有可用字族".into());
+        }
+        Ok(())
     }
 }
 
@@ -53,7 +72,7 @@ impl FontLibrary {
 
     /// 查询内置名称不需要构建字体数据库，页面可以直接生成选择器。
     pub fn builtins() -> Vec<String> {
-        vec![DEFAULT.into(), MONO.into()]
+        BUILTINS.iter().map(|name| (*name).to_owned()).collect()
     }
 
     /// 加载经过宿主授权的字体数据。集合文件可能包含多个字族，返回所有可选名称。
@@ -78,7 +97,10 @@ impl FontLibrary {
     /// 按字体内部的字族名称匹配，拒绝不存在的名称，避免误以为已切换成功。
     pub fn select(&mut self, name: &str) -> Result<(), String> {
         let name = name.trim();
-        let name = if name.is_empty() { DEFAULT } else { name };
+        let name = if name.is_empty() {
+            let Some(&default) = BUILTINS.first() else { return Ok(()) };
+            default
+        } else { name };
         let family = self
             .db
             .faces()
@@ -110,7 +132,7 @@ mod tests {
             assert!(run.glyphs.iter().all(|g| g.glyph_id != 0));
             let face = |i: usize| &fonts.db().face(run.glyphs[i].font_id).unwrap().families[0].0;
             assert_eq!(face(0), &name);
-            assert_eq!(face(4), DEFAULT);
+            assert_eq!(face(4), "YLTableDemo");
         }
     }
 }

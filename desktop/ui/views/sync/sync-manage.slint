@@ -1,0 +1,22 @@
+import { ToolRow } from "@ui/components/page-layout.slint";
+import { Theme } from "@ui/theme.slint";
+import { LibraryAction } from "@ui/library/action.slint";
+import { YlButtonStyle } from "@ui/components/yl-button.slint";
+import { LineEdit, ComboBox } from "std-widgets.slint";
+import { LibraryBridge } from "@ui/library/bridge.slint";
+
+export component SyncActions inherits VerticalLayout {
+    spacing: Theme.rpx(8);
+    ToolRow {
+        spacing: Theme.rpx(8);
+        LineEdit { min-width: Theme.rpx(146); text <=> LibraryBridge.folder; placeholder-text: "本地目录"; horizontal-stretch: 1; }
+        LibraryAction { text: "选择目录"; command: "pick"; }
+    }
+    ToolRow {
+        spacing: Theme.rpx(8);
+        LineEdit { min-width: Theme.rpx(146); text <=> LibraryBridge.remote; placeholder-text: "远端目录"; horizontal-stretch: 1; }
+        ComboBox { model: ["双向同步", "仅上传", "仅下载"]; current-value <=> LibraryBridge.direction; }
+        LibraryAction { text: "保存"; command: "save"; variant: YlButtonStyle.primary; }
+        LibraryAction { text: "删除配置"; command: "remove"; }
+    }
+}

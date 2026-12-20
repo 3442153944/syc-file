@@ -7,13 +7,19 @@ mod fonts;
 pub mod form;
 pub use form::FormTable;
 mod interaction;
+#[cfg(not(target_arch = "wasm32"))]
+mod pixels;
+#[cfg(not(target_arch = "wasm32"))]
+pub use pixels::{PixelInput, PixelTable, PixelReadback};
+#[cfg(not(target_arch = "wasm32"))]
+pub use pixels::resize::{Layout as PixelLayout, Sizes as PixelSizes};
 mod render;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
 pub use fonts::FontLibrary;
 pub use interaction::clipboard::GridHistory;
-pub use interaction::{Grid, ScrollMotion};
+pub use interaction::{CellTag, Grid, ScrollMotion};
 pub use render::schedule::{row_bands, FrameQueue};
 pub use render::{Cell, Decision, Platform, TableRenderer};
 

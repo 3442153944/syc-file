@@ -1,0 +1,54 @@
+// 存储空间是文件列表的上一级，选中磁盘后由文件页打开对应目录。
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { YlProgress } from "@ui/components/yl-progress.slint";
+import { Theme, Card } from "@ui/theme.slint";
+import { ScrollView } from "std-widgets.slint";
+
+// 磁盘卡片使用与列表相同的行索引，打开时由 Rust 根据原始条目检查访问权限。
+export component StorageGrid inherits Rectangle {
+    // 每行依次为名称、使用百分比、已用容量、可用容量、状态和总容量。
+    in property <[[string]]> disks;
+    in property <bool> busy;
+    in property <bool> failed;
+    callback enter(int);
+    private property <int> columns: self.width >= Theme.rpx(1280) ? 4 : self.width >= Theme.rpx(960) ? 3 : self.width >= Theme.rpx(640) ? 2 : 1;
+    private property <length> gap: Theme.rpx(16);
+    private property <length> card-height: Theme.rpx(158);
+    private property <length> cell: (grid.visible-width + root.gap) / columns;
+    min-height: root.card-height;
+    vertical-stretch: 1;
+    if disks.length == 0: Text {
+        text: root.busy ? "正在读取…" : root.failed ? "加载失败" : "暂无可用存储空间";
+        color: Theme.muted; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center;
+    }
+    grid := ScrollView {
+        horizontal-scrollbar-policy: always-off;
+        content-height: max(0, ceil(root.disks.length / root.columns) * (root.card-height + root.gap) - root.gap);
+        content-width: self.visible-width;
+        for disk[i] in root.disks: Card {
+            x: mod(i,root.columns) * root.cell;
+            y: floor(i / root.columns) * (root.card-height + root.gap);
+            width: root.cell - root.gap;
+            height: root.card-height;
+            VerticalLayout {
+                padding: Theme.rpx(16); spacing: Theme.rpx(8);
+                HorizontalLayout {
+                    spacing: Theme.rpx(10);
+                    Text { text: disk[0]; color: Theme.text; font-weight: 600; font-size: Theme.rpx(17); overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                    Text { text: disk[1] + "%"; color: Theme.text; vertical-alignment: center; }
+                }
+                YlProgress { height: Theme.rpx(8); percent: disk[1].to-float(); }
+                HorizontalLayout {
+                    spacing: Theme.rpx(8);
+                    Text { text: "已用 " + disk[2] + " / " + disk[5]; color: Theme.muted; font-size: Theme.rpx(12); overflow: elide; }
+                    Text { text: "可用 " + disk[3]; color: Theme.muted; font-size: Theme.rpx(12); horizontal-alignment: right; overflow: elide; }
+                }
+                HorizontalLayout {
+                    Text { text: disk[4]; overflow: elide; color: disk[4] == "运行正常" ? Theme.primary : Theme.danger; horizontal-stretch: 1; vertical-alignment: center; }
+                    YlButton { text: "打开"; enabled: disk[4] == "运行正常" && !root.busy; variant: YlButtonStyle.primary; clicked => { root.enter(i); } }
+                }
+            }
+        }
+    }
+}
+

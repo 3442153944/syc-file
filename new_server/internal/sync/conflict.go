@@ -98,19 +98,28 @@ func (e *Engine) ResolveConflict(userID uint, conflictID uint64, resolution stri
 	if c.Status == model.ConflictStatusResolved {
 		return nil
 	}
-	now := time.Now()
-	e.db.Model(&c).Updates(map[string]interface{}{
-		"status":      model.ConflictStatusResolved,
-		"resolution":  resolution,
-		"resolved_at": now,
-	})
-
 	// 取 trunk 当前版本作为回执 / 重提交 base
 	serverHash := ""
 	var file model.File
-	haveFile := e.db.First(&file, c.FileID).Error == nil
+	haveFile := e.db.Where("user_id = ?", userID).First(&file, c.FileID).Error == nil
 	if haveFile {
 		serverHash = derefStr(file.FileHash)
+	}
+
+	// 在线通知和离线补查使用同一决议版本，后续编辑仍由上传 CAS 保护。
+	now := time.Now()
+	result := e.db.Model(&c).Where("status = ?", model.ConflictStatusPending).Updates(map[string]interface{}{
+		"status":      model.ConflictStatusResolved,
+		"resolution":  resolution,
+		"resolved_at": now,
+		"server_hash": serverHash,
+	})
+
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return fmt.Errorf("冲突已由其他设备处理")
 	}
 
 	if resolution == model.ResolutionAcceptServer && haveFile && !file.IsDeleted {

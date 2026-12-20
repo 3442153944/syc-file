@@ -216,6 +216,11 @@ function Invoke-NativeBuild {
 }
 
 function Assert-JniArtifacts {
+    $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $JniProjectDir 'target' }
+    foreach ($abi in $Targets) {
+        $binary = Join-Path $targetDir "$($AbiToRustTarget[$abi])/release/filesyncd"
+        Copy-Item -LiteralPath $binary -Destination (Join-Path $JniLibsDir "$abi/libfilesyncd.so") -ErrorAction Stop
+    }
     Write-Step 'JNI artifacts'
     $missing = New-Object 'System.Collections.Generic.List[string]'
     foreach ($abi in $Targets) {
