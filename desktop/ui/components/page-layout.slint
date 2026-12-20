@@ -1,0 +1,45 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "@ui/theme.slint";
+
+// 页面只在高度不足时纵向滚动。宽度跟随可见区域，表格仍自行处理横向滚动和列命中。
+export component PageStack inherits Rectangle {
+    in property <length> inset: Theme.rpx(20);
+    min-width: 0;
+    min-height: 0;
+    ScrollView {
+        horizontal-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        content-height: max(self.visible-height, body.min-height);
+        Rectangle {
+            width: parent.visible-width;
+            height: parent.content-height;
+            body := VerticalLayout {
+                padding: root.width < Theme.rpx(600) || root.height < Theme.rpx(460) ? Theme.rpx(8) : root.inset;
+                spacing: root.height < Theme.rpx(460) ? Theme.rpx(6) : Theme.rpx(12);
+                @children
+            }
+        }
+    }
+}
+
+// 各行独立滚动，避免一排长按钮把整页和下方表格撑宽。只在需要时给滚动条留出空间。
+export component ToolRow inherits Rectangle {
+    in property <length> spacing: Theme.rpx(8);
+    in property <length> row-height: Theme.rpx(34);
+    min-width: 0;
+    horizontal-stretch: 1;
+    height: root.row-height + (tools.min-width > self.width ? Theme.rpx(18) : 0);
+    ScrollView {
+        vertical-scrollbar-policy: always-off;
+        content-width: max(self.visible-width, tools.min-width);
+        content-height: self.visible-height;
+        Rectangle {
+            width: parent.content-width;
+            height: root.row-height;
+            tools := HorizontalLayout {
+                spacing: root.spacing;
+                @children
+            }
+        }
+    }
+}

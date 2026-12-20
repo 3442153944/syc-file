@@ -74,6 +74,7 @@ fun ServerSettingsScreen(navController: NavController) {
                             scope.launch { snackbar.showSnackbar("请填写服务器地址和 1–65535 范围内的端口") }
                             return@TextButton
                         }
+                        val previousConfigured = AppConfig.getConfiguredBaseUrl()
                         val previousServer = AppConfig.getBaseUrl()
                         AppConfig.server = serverAddress.trim()
                         AppConfig.port = validPort
@@ -82,13 +83,26 @@ fun ServerSettingsScreen(navController: NavController) {
                         AppConfig.readTimeoutMs = readTimeout * 1000
                         AppConfig.wsReconnectIntervalMs = wsReconnectInterval * 1000L
                         AppConfig.routePath = routerPath.trim()
-                        val saved = runCatching { ConfigManager.save() }
-                        if (previousServer != AppConfig.getBaseUrl() && WebSocketManager.isConnected()) {
-                            WebSocketManager.disconnect()
-                            WebSocketManager.connect(context.applicationContext)
-                        }
                         scope.launch {
-                            snackbar.showSnackbar(if (saved.isSuccess) "服务器设置已保存，无需重启" else "当前连接设置已更新，但未能保存，请检查存储权限")
+                            val saved = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    if (previousConfigured != AppConfig.getConfiguredBaseUrl()) {
+                                        // 先暂停旧服务器任务，禁止旧凭证进入新队列。
+                                        com.sunyuanling.filesync.core.TransferBackend.call("transfer_logout")
+                                    }
+                                    ConfigManager.save()
+                                    if (previousConfigured != AppConfig.getConfiguredBaseUrl()) {
+                                        com.sunyuanling.filesync.sync.SyncMappingStore.load()
+                                        com.sunyuanling.filesync.sync.SyncEngine.triggerCatchUp()
+                                    }
+                                }
+                            }
+                            if (saved.isSuccess && previousServer != AppConfig.getBaseUrl() && WebSocketManager.isConnected()) {
+                                WebSocketManager.disconnect()
+                                WebSocketManager.connect(context.applicationContext)
+                            }
+                            if (saved.isFailure) withContext(Dispatchers.IO) { ConfigManager.init() }
+                            snackbar.showSnackbar(if (saved.isSuccess) "服务器设置已保存，无需重启" else "服务器设置未能保存，请检查后台服务")
                         }
                     }) { Text("保存") }
                 }

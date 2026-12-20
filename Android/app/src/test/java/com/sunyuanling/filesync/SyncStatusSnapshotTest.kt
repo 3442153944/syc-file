@@ -2,7 +2,6 @@ package com.sunyuanling.filesync
 
 import com.example.filesync.data.sync.WsState
 import com.sunyuanling.filesync.service.TrafficSample
-import com.sunyuanling.filesync.service.BackgroundMode
 import com.sunyuanling.filesync.service.syncStatus
 import org.junit.Assert.*
 import org.junit.Test
@@ -31,24 +30,10 @@ class SyncStatusSnapshotTest {
         assertTrue(off.details.contains("已关闭"))
     }
 
-    @Test fun externalModeDoesNotClaimModuleIsActive() {
+    @Test fun independentServiceShowsActualOwner() {
         val status = syncStatus(WsState.Connected, 9, true, true, false, true, true, false, "rates", "totals",
-            modeNotice = BackgroundMode.EXTERNAL.notice(false))
-        assertTrue(status.details.contains("KernelSU"))
+            modeNotice = "Rust 独立服务")
+        assertTrue(status.details.contains("Rust 独立服务"))
         assertFalse(status.details.contains("模块已启用"))
-    }
-
-    @Test fun modeMigrationKeepsExplicitChoiceAndRejectsUnknownModes() {
-        assertEquals(BackgroundMode.STANDARD, BackgroundMode.resolve(null, false))
-        assertEquals(BackgroundMode.ROOT, BackgroundMode.resolve(null, true))
-        assertEquals(BackgroundMode.STANDARD, BackgroundMode.resolve("STANDARD", true))
-        assertEquals(BackgroundMode.STANDARD, BackgroundMode.resolve("unknown", true))
-        assertEquals(BackgroundMode.EXTERNAL, BackgroundMode.resolve("EXTERNAL", false))
-    }
-
-    @Test fun missingExemptionShowsFallback() {
-        assertTrue(BackgroundMode.ROOT.notice(false).contains("标准运行"))
-        assertTrue(BackgroundMode.ROOT.notice(true).contains("已豁免"))
-        assertEquals("", BackgroundMode.STANDARD.notice(true))
     }
 }

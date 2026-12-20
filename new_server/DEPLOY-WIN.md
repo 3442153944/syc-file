@@ -6,7 +6,7 @@
 # 一键部署后端（构建 sys_core + Go 后端，保留配置，重启 FileSyncBackend；nginx 已反代）
 powershell -NoProfile -File deploy.ps1 -Target backend -Force
 
-# 一键部署 web（默认发布 filesync-desktop\dist 到 E:\fileSynchronization\web）
+# 一键部署 web（默认发布 web-view\dist 到 E:\fileSynchronization\web）
 powershell -NoProfile -File deploy.ps1 -Target web -Build
 
 # 一键打包 Android
@@ -20,7 +20,7 @@ powershell -NoProfile -File deploy.ps1 -Target harmony
 
 ```powershell
 powershell -NoProfile -File new_server\deploy-win.ps1 -SkipBuild -ConfigPath D:\config.yaml
-powershell -NoProfile -File new_server\deploy-web.ps1 -DistDir filesync-desktop\dist
+powershell -NoProfile -File new_server\deploy-web.ps1 -DistDir web-view\dist
 powershell -NoProfile -File Android\build.ps1 -NativeOnly
 powershell -NoProfile -File harmony\build.ps1 -Hap
 ```
@@ -51,9 +51,9 @@ powershell -NoProfile -File harmony\build.ps1 -Hap
 
 | 参数 | 说明 |
 | --- | --- |
-| `-DistDir` | 构建产物目录，默认自动探测 `filesync-desktop\dist` |
+| `-DistDir` | 构建产物目录，默认自动探测 `web-view\dist` |
 | `-WebRoot` | 发布目录，默认 `E:\fileSynchronization\web` |
-| `-Build` | 先在 filesync-desktop 执行 `pnpm build` |
+| `-Build` | 先在 web-view 执行 `pnpm build` |
 | `-Force` | 跳过“目录非空时备份”的提示（仍会备份） |
 
 部署前会备份现有 web 到 `E:\fileSynchronization\backup\web-<时间戳>`，失败自动回滚。

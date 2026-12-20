@@ -1,0 +1,179 @@
+import { Icons } from "@ui/assets/icons.slint";
+import { ScrollView } from "std-widgets.slint";
+import { NodeButton } from "@ui/components/node-switcher/index.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { Theme } from "@ui/theme.slint";
+import { AuthField } from "@ui/auth/components/field.slint";
+
+export component AuthPage inherits Rectangle {
+    in property <string> server;
+    in-out property <string> username;
+    in property <bool> busy;
+    in property <bool> registration;
+    in property <bool> setup;
+    in property <string> status;
+    in-out property <string> mode: "登录";
+    callback action(string);
+    callback submit(string, string, string, string, string);
+    private property <bool> login: mode == "登录";
+    private property <bool> show-register: login && registration;
+    background: @linear-gradient(135deg, Theme.gradient, Theme.primary);
+
+    // 切换节点或业务模式时，不能把上一份口令、初始化码或旧密码带到下一次请求。
+    function clear-secrets() { password.reset(); extra.reset(); }
+    changed server => { root.clear-secrets(); }
+    changed mode => { root.clear-secrets(); form.viewport-y = 0; }
+    function send() {
+        if !root.busy {
+            root.submit(root.mode, root.username, password.text, extra.text, root.server);
+            root.clear-secrets();
+        }
+    }
+
+    // 旧版基准为 500 × 664。大窗口按较短的可用比例放大，避免超宽屏拉长输入框。
+    private property <length> pitch: Theme.rpx(50);
+    // 静态点阵随卡片缩放，空闲时无需刷新整个登录页。
+    for row in Math.ceil(root.height / root.pitch) : Rectangle {
+        y: (row + 0.36) * root.pitch; height: Theme.rpx(2);
+        for col in Math.ceil(root.width / root.pitch) : Rectangle {
+            x: (col + 0.88) * root.pitch; width: Theme.rpx(2); height: Theme.rpx(2);
+            background: Theme.on-brand.transparentize(0.90); border-radius: Theme.line;
+        }
+    }
+    // 以实际工具栏宽度决定是否让出顶栏，横向宽屏仍让卡片相对于整个窗口居中。
+    private property <length> card-width: min(Theme.rpx(500), root.width * 0.94);
+    private property <length> top-inset: (root.width - root.card-width) / 2 < root.width - node.x + Theme.rpx(12)
+        ? max(Theme.rpx(54), max(node.y + node.height, settings.y + settings.height) + Theme.rpx(10)) : 0;
+    private property <length> ideal-height: Theme.rpx(root.show-register ? 664 : root.login ? 556 : 626);
+    // 先压缩留白。高度不足时只滚动表单，节点与设置按钮不会随内容滚走。
+    private property <length> minimum-form: Theme.rpx(root.show-register ? 520 : root.login ? 440 : 500);
+    form := ScrollView {
+        y: root.top-inset;
+        width: root.width;
+        height: max(0, root.height - self.y);
+        horizontal-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        content-height: max(self.visible-height, root.minimum-form);
+
+        card := Rectangle {
+            width: min(root.card-width, form.visible-width * 0.94);
+            height: min(form.content-height, root.ideal-height);
+            x: (form.visible-width - self.width) / 2;
+            y: max(0, (root.height - self.height) / 2 - root.top-inset);
+            border-radius: Theme.rpx(16);
+            background: Theme.surface.transparentize(0.05);
+            drop-shadow-blur: Theme.rpx(60); drop-shadow-offset-y: Theme.rpx(20);
+            drop-shadow-color: Theme.auth-shadow;
+
+            // 留白按旧版各段间距的比例分配。窗口变矮时优先压缩留白，保留输入和点击区域。
+            VerticalLayout {
+                padding-left: clamp(card.width * 0.08, Theme.rpx(16), Theme.rpx(40));
+                padding-right: self.padding-left;
+                Rectangle { vertical-stretch: 40; }
+                Text {
+                    height: Theme.rpx(42);
+                    text: "私有云系统"; color: Theme.text;
+                    horizontal-alignment: center; vertical-alignment: center;
+                    font-size: Theme.rpx(28); font-weight: 600;
+                }
+                Rectangle { vertical-stretch: 8; }
+                Text {
+                    height: Theme.rpx(24);
+                    text: "File Sync Platform"; color: Theme.muted;
+                    horizontal-alignment: center; vertical-alignment: center; font-size: Theme.rpx(14);
+                }
+                Rectangle { vertical-stretch: 36; }
+                AuthField {
+                    label: "用户名"; hint: "请输入用户名";
+                    text <=> root.username; enabled: !root.busy;
+                    accepted => { password.focus(); }
+                }
+                Rectangle { vertical-stretch: 22; }
+                password := AuthField {
+                    label: root.mode == "重置密码" ? "新密码" : "密码";
+                    hint: "请输入" + self.label; secret: true; enabled: !root.busy;
+                    accepted => { if root.login { root.send(); } else { extra.focus(); } }
+                }
+                // 隐藏附加字段时同步收起间距，保留输入控件，供切换模式时清空。
+                Rectangle { vertical-stretch: 22; max-height: root.login ? 0 : root.height; }
+                Rectangle {
+                    height: root.login ? 0 : extra.height;
+                    extra := AuthField {
+                        visible: !root.login; enabled: !root.login && !root.busy;
+                        label: root.mode == "注册" ? "电子邮箱（可选）" : root.mode == "初始化" ? "初始化码" : "原密码";
+                        hint: "请输入" + self.label; secret: root.mode != "注册";
+                        accepted => { root.send(); }
+                    }
+                }
+                Rectangle { vertical-stretch: root.login ? 50 : 30; }
+                HorizontalLayout {
+                    height: Theme.rpx(32); spacing: Theme.rpx(6);
+                    Text {
+                        min-width: 0; text: root.status; color: Theme.muted; wrap: word-wrap; overflow: elide;
+                        font-size: Theme.rpx(12); vertical-alignment: center; horizontal-stretch: 1;
+                    }
+                    YlButton {
+                        width: Theme.rpx(80);
+                        text: root.login ? "忘记密码？" : "返回登录";
+                        variant: YlButtonStyle.link; enabled: !root.busy;
+                        clicked => { root.mode = root.login ? "重置密码" : "登录"; }
+                    }
+                }
+                Rectangle { vertical-stretch: 25; }
+                YlButton {
+                    large: true; block: true;
+                    variant: YlButtonStyle.primary;
+                    loading: root.busy;
+                    text: root.busy ? root.mode + "中…" : root.mode;
+                    clicked => { root.send(); }
+                }
+                Rectangle { vertical-stretch: 25; max-height: root.show-register ? root.height : 0; }
+                Rectangle {
+                    height: root.show-register ? Theme.rpx(24) : 0; visible: root.show-register;
+                    HorizontalLayout {
+                        spacing: Theme.rpx(12);
+                        Rectangle { height: Theme.line; background: Theme.border; }
+                        Text {
+                            text: "还没有账号？"; font-size: Theme.rpx(15); color: Theme.text;
+                            horizontal-stretch: 0; vertical-alignment: center;
+                        }
+                        Rectangle { height: Theme.line; background: Theme.border; }
+                    }
+                }
+                Rectangle { vertical-stretch: 25; max-height: root.show-register ? root.height : 0; }
+                YlButton {
+                    visible: root.show-register;
+                    height: root.show-register ? Theme.rpx(34) : 0; block: true; text: "立即注册"; enabled: root.show-register && !root.busy;
+                    clicked => { root.mode = "注册"; }
+                }
+                Rectangle { vertical-stretch: 24; }
+                Rectangle { height: Theme.line; background: Theme.border; }
+                Rectangle { vertical-stretch: 16; }
+                Text {
+                    height: Theme.rpx(22);
+                    text: "© 2025 私有云系统 - 多端文件同步平台";
+                    color: Theme.muted.transparentize(0.25); font-size: Theme.rpx(12);
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+                Rectangle { vertical-stretch: 39; }
+            }
+        }
+    }
+
+    node := NodeButton {
+        x: settings.x - self.width - Theme.rpx(8);
+        y: settings.y + (settings.height - self.height) / 2;
+        server: root.server;
+        enabled: !root.busy;
+    }
+    settings := YlButton {
+        variant: YlButtonStyle.icon-only;
+        width: Theme.rpx(36);
+        x: root.width - self.width - Theme.rpx(16);
+        y: Theme.rpx(12);
+        icon: Icons.settings;
+        description: "系统设置";
+        surface: true;
+        clicked => { root.action("settings"); }
+    }
+}

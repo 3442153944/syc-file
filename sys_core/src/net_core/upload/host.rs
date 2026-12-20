@@ -34,6 +34,8 @@ pub struct UploadRequest {
     pub query: Vec<(String, String)>,
     pub body: RequestBody,
     pub timeout: Option<Duration>,
+    /// false: 最后一段正在交给 HTTP；true: 请求体已全部交给 HTTP。只作派发提示。
+    pub body_stage: Option<Box<dyn Fn(bool) + Send + Sync>>,
 }
 pub trait UploadHost: Send + Sync + 'static {
     fn request(&self, request: UploadRequest) -> HostFuture<'_, Response<Value>>;
@@ -94,6 +96,7 @@ impl Client {
         body: &B,
     ) -> Result<Response<T>, String> {
         self.send(UploadRequest {
+            body_stage: None,
             node_url: None,
             path: path.into(),
             query: vec![],
@@ -101,15 +104,6 @@ impl Client {
             timeout: None,
         })
         .await
-    }
-    pub(super) async fn post_json_to<T: DeserializeOwned, B: Serialize>(
-        &self,
-        url: &str,
-        path: &str,
-        body: &B,
-    ) -> Result<Response<T>, String> {
-        self.post_json_to_timeout(url, path, body, Duration::from_secs(5))
-            .await
     }
     pub(super) async fn post_json_to_timeout<T: DeserializeOwned, B: Serialize>(
         &self,
@@ -119,6 +113,7 @@ impl Client {
         timeout: Duration,
     ) -> Result<Response<T>, String> {
         self.send(UploadRequest {
+            body_stage: None,
             node_url: Some(url.into()),
             path: path.into(),
             query: vec![],
@@ -136,6 +131,7 @@ impl Client {
         timeout: Option<Duration>,
     ) -> Result<Response<T>, String> {
         self.send(UploadRequest {
+            body_stage: None,
             node_url: Some(url.into()),
             path: path.into(),
             query: params
@@ -154,12 +150,14 @@ impl Client {
         offset: u64,
         data: Vec<u8>,
         timeout: Option<Duration>,
+        body_stage: Option<Box<dyn Fn(bool) + Send + Sync>>,
     ) -> Result<Response<super::protocol::StreamChunkData>, String> {
         let query = vec![
             ("upload_id".into(), upload_id.into()),
             ("offset".into(), offset.to_string()),
         ];
         self.send(UploadRequest {
+            body_stage,
             node_url: url.map(str::to_owned),
             path: "/file/upload/chunk".into(),
             query,

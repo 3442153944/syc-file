@@ -32,51 +32,19 @@ object RootHelper {
         }
     }
 
-    /**
-     * 检查是否已拥有Root权限
-     * 与 requestRootAccess() 的区别：
-     * - checkRootAccess(): 静默检查，不会触发授权弹窗
-     * - requestRootAccess(): 主动请求授权，会触发弹窗
-     */
+    /** 只用于需要实际权限的安装和网络操作。是否弹出授权提示由设备的管理器决定。 */
     suspend fun checkRootAccess(): Boolean = withContext(Dispatchers.IO) {
-        try {
-            // 使用 -c 参数执行简单命令，避免交互式shell
-            val process = Runtime.getRuntime().exec(arrayOf("su", "-c", "id"))
-            val output = process.inputStream.bufferedReader().readText()
-
-            // 等待进程结束，设置超时时间
-            val exitCode = withContext(Dispatchers.IO) {
-                process.waitFor()
-                process.exitValue()
+        runCatching {
+            val process = ProcessBuilder("su", "-c", "id -u").redirectErrorStream(true).start()
+            try {
+                process.outputStream.close()
+                process.waitFor(12, java.util.concurrent.TimeUnit.SECONDS) &&
+                    process.exitValue() == 0 &&
+                    process.inputStream.bufferedReader().use { it.readText().trim() == "0" }
+            } finally {
+                if (process.isAlive) process.destroy()
             }
-
-            // 检查命令是否成功执行
-            exitCode == 0 && output.contains("uid=0")
-        } catch (e: Exception) {
-            false
-        }
-    }
-
-    /**
-     * 请求Root权限
-     * 会触发授权弹窗（如果之前未授权）
-     */
-    suspend fun requestRootAccess(): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val process = Runtime.getRuntime().exec("su")
-            val os = DataOutputStream(process.outputStream)
-            os.writeBytes("id\n")
-            os.writeBytes("exit\n")
-            os.flush()
-            os.close()
-
-            val output = process.inputStream.bufferedReader().readText()
-            process.waitFor()
-
-            process.exitValue() == 0 && output.contains("uid=0")
-        } catch (e: Exception) {
-            false
-        }
+        }.getOrDefault(false)
     }
 
     /**

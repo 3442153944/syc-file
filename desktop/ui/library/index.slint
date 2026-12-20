@@ -1,0 +1,82 @@
+import { PageStack, ToolRow } from "@ui/components/page-layout.slint";
+import { LineEdit } from "std-widgets.slint";
+import { StorageGrid } from "@ui/views/file/storage.slint";
+import { YlButtonStyle } from "@ui/components/yl-button.slint";
+import { Theme } from "@ui/theme.slint";
+import { DataTable } from "@ui/components/data-table.slint";
+
+import { LibraryBridge } from "@ui/library/bridge.slint";
+import { LibraryAction } from "@ui/library/action.slint";
+import { FileActions } from "@ui/views/file/list.slint";
+import { UploadActions } from "@ui/views/file/upload.slint";
+import { QuickPasteActions } from "@ui/views/share/quick-paste.slint";
+import { ShareActions } from "@ui/views/share/share-manage.slint";
+import { WatchActions } from "@ui/views/sync/sync-watch.slint";
+import { SyncActions } from "@ui/views/sync/sync-manage.slint";
+import { TransferTabs } from "@ui/views/transfer/transfer-list.slint";
+import { ActiveActions } from "@ui/views/transfer/active-actions.slint";
+
+// 文件、分享、同步和传输复用列表、确认栏和分页，各视图自行绑定业务命令。
+export component LibraryPage inherits Rectangle {
+    in property <string> page;
+    private property <string> mode: LibraryBridge.mode;
+    background: Theme.bg;
+    PageStack {
+        inset: Theme.rpx(22);
+        ToolRow {
+            spacing: Theme.rpx(8);
+            Text { text: LibraryBridge.title; color: Theme.text; font-weight: 600; font-size: Theme.rpx(21); horizontal-stretch: 1; }
+            if root.mode == "files": LibraryAction { text: "存储空间"; command: "disks"; }
+            if root.mode == "files": LibraryAction { text: "上一级"; command: "up"; }
+            LibraryAction { text: LibraryBridge.busy ? "处理中…" : "刷新"; command: "refresh"; }
+        }
+        Text { text: LibraryBridge.description; color: Theme.muted; overflow: elide; font-size: Theme.rpx(13); }
+        if root.mode == "files": FileActions {}
+        if root.mode == "upload-space": UploadActions {}
+        if root.mode == "quick-share": QuickPasteActions {}
+        if root.mode == "shares": ShareActions {}
+        if root.mode == "watch": WatchActions { active: root.page == "SyncWatch"; }
+        if root.mode == "sync": SyncActions {}
+        if root.mode == "history" || root.mode == "tasks" || root.mode == "conflicts" || root.mode == "active": TransferTabs {}
+        if root.mode == "active": ActiveActions {}
+        // 文件操作共用确认栏，仅需要输入名称或有效期时显示编辑框。
+        if LibraryBridge.prompt != "": ToolRow {
+            spacing: Theme.rpx(8);
+            Text { text: LibraryBridge.prompt; color: Theme.text; }
+            if LibraryBridge.editing: LineEdit { min-width: Theme.rpx(146); text <=> LibraryBridge.input; horizontal-stretch: 1; }
+            if !LibraryBridge.editing: Rectangle { horizontal-stretch: 1; }
+            LibraryAction { text: "确认"; command: "confirm"; variant: YlButtonStyle.primary; }
+            LibraryAction { text: "取消"; command: "dismiss"; }
+        }
+        if LibraryBridge.share != "": ToolRow {
+            spacing: Theme.rpx(8);
+            LineEdit { min-width: Theme.rpx(146); text: LibraryBridge.share; read-only: true; horizontal-stretch: 1; }
+            LibraryAction { text: "复制链接"; command: "copy-result"; }
+        }
+        if LibraryBridge.progress != "": Text { text: LibraryBridge.progress; color: Theme.primary; overflow: elide; }
+        if root.mode == "disks": StorageGrid {
+            disks: LibraryBridge.rows;
+            busy: LibraryBridge.busy;
+            enter(index) => { LibraryBridge.selected = index; LibraryBridge.action("enter"); }
+        }
+        if root.mode != "disks": Rectangle {
+            min-height: Theme.rpx(128);
+            background: Theme.surface; border-width: Theme.line; border-color: Theme.border; border-radius: Theme.rpx(8); vertical-stretch: 1;
+            DataTable {
+                x: Theme.line; y: Theme.line; width: parent.width - Theme.rpx(2); height: parent.height - Theme.rpx(2);
+                empty-text: LibraryBridge.busy ? "正在读取…" : "暂无记录"; scroll-key: root.mode + LibraryBridge.description + LibraryBridge.current; columns: LibraryBridge.columns; widths: LibraryBridge.widths; rows: LibraryBridge.rows;
+                selected <=> LibraryBridge.selected;
+                row-activated(index) => { LibraryBridge.selected = index; LibraryBridge.action("enter"); }
+            }
+
+        }
+        ToolRow {
+            spacing: Theme.rpx(8);
+            Text { text: "共 " + LibraryBridge.total + " 项"; color: Theme.muted; horizontal-stretch: 1; }
+            if LibraryBridge.total > 50: LibraryAction { text: "上一页"; command: "prev"; enabled: LibraryBridge.current > 1; }
+            if LibraryBridge.total > 50: Text { text: "第 " + LibraryBridge.current + " 页"; color: Theme.text; }
+            if LibraryBridge.total > 50: LibraryAction { text: "下一页"; command: "next"; enabled: LibraryBridge.current * 50 < LibraryBridge.total; }
+        }
+    }
+}
+

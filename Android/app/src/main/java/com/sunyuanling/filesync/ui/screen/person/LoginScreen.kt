@@ -1,6 +1,11 @@
 package com.sunyuanling.filesync.ui.screen.person
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalContext
+import com.sunyuanling.filesync.AppConfig
+import com.sunyuanling.filesync.core.DevicePairing
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -42,6 +47,8 @@ fun LoginScreen(
     var passwordVisible by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf("") }
+    val context = LocalContext.current.applicationContext
+    var pairingCode by remember(username) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
 
@@ -66,7 +73,7 @@ fun LoginScreen(
             elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -210,8 +217,44 @@ fun LoginScreen(
                     }
                 }
 
-                if (errorMsg.isNotEmpty()) {
-                    Text(text = errorMsg, color = MaterialTheme.colorScheme.error, fontSize = 14.sp)
+                pairingCode?.let {
+                    Text("配对码  $it", style = MaterialTheme.typography.titleLarge)
+                    Text("请在服务器控制台的「设备授权」中核对账户和配对码，批准后点击下方按钮。", fontSize = 14.sp)
+                }
+                OutlinedButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !isLoading && username.isNotBlank(),
+                    onClick = {
+                        val name = username.trim()
+                        val base = AppConfig.getBaseUrl()
+                        val confirmed = pairingCode
+                        isLoading = true
+                        errorMsg = ""
+                        scope.launch {
+                            try {
+                                when (val result = DevicePairing.submit(context, base, name, confirmed)) {
+                                    is DevicePairing.Result.Pending -> pairingCode = result.code
+                                    is DevicePairing.Result.SignedIn -> {
+                                        Request.savePairedSession(base, name, result.data.token)
+                                        UserStore.setCurrent(result.data.user)
+                                        if (onLoginSuccess != null) onLoginSuccess(result.data.user)
+                                        else navController.navigate(HomeDestination) {
+                                            popUpTo(0) { inclusive = true }
+                                        }
+                                    }
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                errorMsg = e.message ?: "配对失败"
+                            } finally {
+                                isLoading = false
+                            }
+                        }
+                    }
+                ) { Text(if (pairingCode == null) "使用设备配对登录" else "已核对配对码并批准，登录") }
+                if (pairingCode != null) {
+                    TextButton(enabled = !isLoading, onClick = { pairingCode = null }) { Text("取消或重新申请") }
                 }
 
                 // 分割线

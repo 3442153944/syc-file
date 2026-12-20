@@ -163,3 +163,20 @@ func TestSessionIDDeterministic(t *testing.T) {
 		t.Fatalf("文件哈希变化后 id 应不同")
 	}
 }
+
+// 断点续传从 Redis 恢复会话后仍须校验原始基线。
+func TestSyncBaseSurvivesCacheEviction(t *testing.T) {
+	st, _ := newTestStore(t)
+	sess := testSession("sync-base")
+	sess.Sync = true
+	sess.BaseHash = "before"
+	ctx := context.Background()
+	if err := st.Create(ctx, sess, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	st.invalidate(sess.ID)
+	got, err := st.Get(ctx, sess.ID)
+	if err != nil || !got.Sync || got.BaseHash != "before" {
+		t.Fatal("同步会话丢失基线", err)
+	}
+}

@@ -5,6 +5,7 @@ import "testing"
 // 这些前缀下的响应体含一次性/长期凭据，绝不能进 debug 日志。
 func TestSensitiveBodyPath(t *testing.T) {
 	sensitive := []string{
+		"/v1/pair/challenge", "/v1/pair/finish", "/v1/user/login",
 		"/v1/admin/vps/nodes",
 		"/v1/admin/vps/nodes/12/rotate",
 		"/v1/admin/vps/nodes/12/snippet",

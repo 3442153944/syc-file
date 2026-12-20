@@ -8,7 +8,7 @@ import kotlinx.serialization.Serializable
 
 // ==================== 删除文件 ====================
 
-/** 删除远端单个文件（同步 delete-before-upload 覆盖旧文件用，拒绝目录）。 */
+/** 删除远端单个文件（由用户主动发起，拒绝目录）。 */
 @Serializable
 data class DeleteFileParams(
     /** 远端目录 */
@@ -56,41 +56,6 @@ data class DownloadParams(
     val name: String,
     /** 设备 ID（可选） */
     val deviceId: String = ""
-)
-
-// ==================== 分片上传 ====================
-
-/**
- * 分片上传初始化描述信息。所有哈希均为 blake3 hex（与服务端 sync_core 一致）。
- */
-@Serializable
-data class UploadInitParams(
-    /** 目标目录（必填） */
-    val path: String,
-    /** 文件名（必填） */
-    val name: String,
-    @SerialName("total_size") val totalSize: Long,
-    @SerialName("chunk_size") val chunkSize: Long,
-    @SerialName("chunk_count") val chunkCount: Int,
-    /** blake3 Merkle 树根 hex */
-    @SerialName("merkle_root") val merkleRoot: String,
-    /** 整文件 blake3 hex（秒传/去重键） */
-    @SerialName("file_hash") val fileHash: String,
-    /** 每片叶子哈希 hex，长度须等于 chunk_count */
-    @SerialName("leaf_hashes") val leafHashes: List<String>,
-    /** 本机设备 id：秒传在 init 阶段直接完成，服务端同步派发需要排除源设备 */
-    @SerialName("device_id") val deviceId: String = "",
-    @SerialName("quick_share") val quickShare: Boolean = false
-)
-
-/**
- * 分片上传完成。
- */
-@Serializable
-data class UploadCompleteParams(
-    @SerialName("upload_id") val uploadId: String,
-    /** 本机设备 id，服务端派发同步任务时排除源设备 */
-    @SerialName("device_id") val deviceId: String = ""
 )
 
 // ==================== 下载历史 ====================

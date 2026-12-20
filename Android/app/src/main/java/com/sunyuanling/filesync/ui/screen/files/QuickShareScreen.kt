@@ -21,11 +21,9 @@ import com.sunyuanling.filesync.util.formatFileSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.sunyuanling.filesync.AppConfig
-import com.sunyuanling.filesync.network.Request
 import com.sunyuanling.filesync.service.QuickShareService
 import com.sunyuanling.filesync.share.*
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,13 +46,11 @@ fun QuickShareScreen(onTransfers: () -> Unit, onBack: () -> Unit) {
     var onlyQuick by remember { mutableStateOf(true) }
     var revoke by remember { mutableStateOf<ShareLink?>(null) }
     val overlay by QuickShareService.overlay.collectAsState()
-    suspend fun api() = ShareTransport(AppConfig.getBaseUrl(), Request.getToken() ?: error("请先登录"), Request.deviceId())
     suspend fun refresh() {
         busy = true
         try {
             QuickShareController.account()
-            val data = api().post("/file/share-link/list", buildJsonObject { put("pageNum", page); put("pageSize", 20) })
-            val result = Request.json.decodeFromJsonElement<SharePage>(data)
+            val result = ShareTransport.history(page)
             history = result.list.orEmpty(); total = result.total; error = ""
         } catch (e: Exception) { error = e.message ?: "加载失败" } finally { busy = false }
     }
@@ -147,7 +143,7 @@ fun QuickShareScreen(onTransfers: () -> Unit, onBack: () -> Unit) {
     revoke?.let { link -> AlertDialog(onDismissRequest = { revoke = null }, title = { Text("撤销分享") },
         text = { Text("撤销“${link.file_name}”后，链接立即失效。") },
         confirmButton = { TextButton(onClick = { revoke = null; scope.launch {
-            try { api().post("/file/share-link/revoke", buildJsonObject { put("share_code", link.share_code) }); QuickShareController.markRevoked(link.share_code); refresh() }
+            try { ShareTransport.revoke(link.share_code); refresh() }
             catch (e: Exception) { error = e.message ?: "撤销失败" }
         } }) { Text("撤销") } }, dismissButton = { TextButton(onClick = { revoke = null }) { Text("保留") } }) }
 }
@@ -195,7 +191,7 @@ fun QuickTaskRow(task: ShareTask) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 36.dp)) {
                 val bytes = if (task.result != null) formatFileSize(task.size) else
                     formatFileSize(task.sent) + (percent?.let { " / ${formatFileSize(task.size)} · $it%" } ?: "")
-                Text(bytes + (if (task.routeCount > 0) " · ${task.routeCount} 路" else ""),
+                Text(bytes,
                     Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!staging) {
                     val link = task.result
@@ -206,8 +202,8 @@ fun QuickTaskRow(task: ShareTask) {
                         }) { Icon(Icons.Default.ContentCopy, "复制链接") }
                     } else if (task.running) {
                         IconButton(onClick = { QuickShareController.pause(task.id) }) { Icon(Icons.Default.Pause, "暂停") }
-                    } else {
-                        IconButton(onClick = { QuickShareService.start(context); QuickShareController.start(task.id) }) {
+                    } else if (task.state != "已取消") {
+                        IconButton(onClick = { QuickShareController.start(task.id) }) {
                             Icon(Icons.Default.PlayArrow, "继续上传")
                         }
                     }

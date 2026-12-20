@@ -1,0 +1,116 @@
+import { PageStack, ToolRow } from "@ui/components/page-layout.slint";
+// 主导航提供页面分组，桥接层保存实际选中的子页，两者共同决定工具栏与内容区。
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "@ui/theme.slint";
+import { DataTable } from "@ui/components/data-table.slint";
+import { PanelsBridge as B } from "@ui/panels/bridge.slint";
+import { MonitorTabs } from "@ui/views/monitor/tabs.slint";
+import { HistoryPlot } from "@ui/views/monitor/history-plot.slint";
+import { Metrics } from "@ui/views/monitor/metrics.slint";
+import { AutoRefresh } from "@ui/views/monitor/auto-refresh.slint";
+import { CreateUser, ToggleCreateUser } from "@ui/views/admin/user-manage.slint";
+import { PersonalTabs } from "@ui/views/person/personal-center.slint";
+import { PasswordForm } from "@ui/views/person/change-password.slint";
+import { ClipForm } from "@ui/views/clipboard/clipboard-sync.slint";
+import { PlatformFilter } from "@ui/views/update/platform-filter.slint";
+export { PanelsBridge } from "@ui/panels/bridge.slint";
+
+export component PanelsPage inherits Rectangle {
+    in property <string> page;
+    private property <bool> password: B.current == "ChangePassword";
+    private property <bool> monitoring: page == "System" || page == "Network";
+    private property <bool> editing: B.hint != "";
+    private property <bool> auto-refresh: false;
+    background: Theme.bg;
+    PageStack {
+        if root.monitoring : MonitorTabs { section: root.page; }
+        if root.page == "PersonalCenter" : PersonalTabs {}
+        if !root.password : ToolRow {
+            spacing: Theme.rpx(8);
+            if root.page == "AppUpdateManage" : PlatformFilter {}
+            LineEdit {
+                min-width: Theme.rpx(146);
+                placeholder-text: B.current == "DshTokenManage" || B.current == "Alerts" ? "搜索当前页" : "搜索";
+                text <=> B.keyword;
+                horizontal-stretch: 1;
+                enabled: !B.busy;
+                accepted => { B.run("查询"); }
+            }
+            YlButton { text: "查询"; enabled: !B.busy; variant: YlButtonStyle.primary; clicked => { B.run("查询"); } }
+            YlButton { text: "刷新"; enabled: !B.busy; clicked => { B.run("刷新"); } }
+            if root.page == "UserManage" : ToggleCreateUser {}
+            if root.monitoring && B.current != "CpuHistory" && B.current != "NetHistory" : AutoRefresh {
+                active <=> root.auto-refresh;
+            }
+        }
+        if B.creating : CreateUser {}
+        if B.samples.length > 0 : HistoryPlot {}
+        if B.metrics.length > 0 : Metrics {}
+        if root.password : PasswordForm {}
+        if root.page == "ClipboardSync" : ClipForm {}
+        if !root.password : DataTable {
+            min-height: Theme.rpx(128);
+            scroll-key: B.current + "-" + B.number + "-" + B.platform;
+            columns: B.columns;
+            widths: B.widths;
+            rows: B.rows;
+            selected <=> B.selected;
+            row-selected(i) => { B.select-row(i); }
+            row-activated(i) => { B.select-row(i); }
+        }
+        if B.detail != "" : Text {
+            text: B.detail;
+            color: Theme.text;
+            overflow: elide;
+            font-size: Theme.rpx(14);
+        }
+        if B.actions.length > 0 && !B.creating && B.confirm == "" : ToolRow {
+            spacing: Theme.rpx(8);
+            if root.editing : LineEdit {
+                min-width: Theme.rpx(146);
+                placeholder-text: B.hint;
+                text <=> B.draft;
+                enabled: !B.busy;
+                horizontal-stretch: 1;
+            }
+            for action in B.actions : YlButton {
+                text: action;
+                enabled: !B.busy && (B.selected >= 0 || root.page == "ClipboardSync" || B.current == "EditProfile" || B.current == "QuickShareSettings" || root.page == "ServerSettings" || root.page == "Speedtest" || root.page == "LogViewer");
+                clicked => { B.confirm = action; }
+            }
+            if !root.editing : Rectangle { horizontal-stretch: 1; }
+        }
+        if B.confirm != "" : ToolRow {
+            spacing: Theme.rpx(10);
+            Text {
+                color: Theme.danger;
+                text: B.confirm == "调整级别" ? "确认在普通用户和管理员之间切换？" : "确认执行“" + B.confirm + "”？";
+                horizontal-stretch: 1;
+            }
+            YlButton { text: "取消"; clicked => { B.confirm = ""; } }
+            YlButton { text: "确认"; enabled: !B.busy; clicked => { B.run(B.confirm); } }
+        }
+        ToolRow {
+            spacing: Theme.rpx(12);
+            Text {
+                text: B.busy ? "正在请求服务器…" : B.status;
+                color: Theme.muted;
+                horizontal-stretch: 1;
+                overflow: elide;
+                font-size: Theme.rpx(13);
+            }
+            if B.paged : YlButton {
+                text: "上一页";
+                enabled: !B.busy && B.number > 1;
+                clicked => { B.run("上一页"); }
+            }
+            if B.paged : Text { text: "第 " + B.number + " 页 · 共 " + B.total + " 条"; color: Theme.text; }
+            if B.paged : YlButton {
+                text: "下一页";
+                enabled: !B.busy && B.number * 20 < B.total;
+                clicked => { B.run("下一页"); }
+            }
+        }
+    }
+}

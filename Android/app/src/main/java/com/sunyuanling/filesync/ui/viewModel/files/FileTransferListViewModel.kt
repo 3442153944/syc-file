@@ -4,6 +4,12 @@ package com.sunyuanling.filesync.ui.viewModel.files
 import com.sunyuanling.filesync.util.TransferPathStore
 import com.sunyuanling.filesync.util.parseServerTime
 import android.util.Log
+import com.sunyuanling.filesync.core.TransferBackend
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -25,7 +31,58 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+/** 保留后台字符串 ID，避免与下载历史的整数 ID 冲突。快传由共享快传队列显示。 */
+internal data class UploadRow(
+    val id: String, val name: String, val destination: String, val status: FileTransferStatus,
+    val done: Long, val total: Long, val error: String
+) {
+    val progress: Float get() = if (total <= 0L) 0f else (done.toFloat() / total).coerceIn(0f, 1f)
+
+    companion object {
+        fun from(task: JSONObject): UploadRow? {
+            if (task.optString("kind") != "upload") return null
+            val id = task.optString("id").takeIf { it.isNotEmpty() } ?: return null
+            val done = task.optLong("done")
+            val total = task.optLong("total")
+            val phase = when (task.optString("state")) {
+                "queued" -> FileTransferStatus.WAITING
+                "running" -> if (total > 0 && done == total) FileTransferStatus.VERIFYING else FileTransferStatus.TRANSFERRING
+                "paused" -> FileTransferStatus.PAUSED
+                "failed" -> FileTransferStatus.FAILED
+                "completed" -> FileTransferStatus.COMPLETED
+                "cancelled" -> FileTransferStatus.CANCELLED
+                else -> return null
+            }
+            return UploadRow(id, task.optString("name"), task.optString("remote"), phase,
+                done, total, task.optString("error"))
+        }
+    }
+}
+
+internal enum class UploadAction(val op: String) {
+    PAUSE("transfer_pause"), RESUME("transfer_resume"), RETRY("transfer_retry"),
+    CANCEL("transfer_cancel"), REMOVE("transfer_remove")
+}
+
 class FileTransferListViewModel : ViewModel() {
+    /** 快照已按创建时间降序排列，重新进入界面仍以后台为准。 */
+    internal val uploads = TransferBackend.tasks.map { rows ->
+        rows.mapNotNull { UploadRow.from(it) }.distinctBy { it.id }
+    }.distinctUntilChanged()
+
+    internal fun controlUpload(id: String, action: UploadAction) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    TransferBackend.call(action.op, JSONObject().put("id", id))
+                }
+            } catch (e: Exception) {
+                ensureActive()
+                showError(e.message ?: "上传操作失败")
+            }
+        }
+    }
+
 
     private val _transferItems = MutableStateFlow<List<FileTransferItem>>(emptyList())
     val transferItems: StateFlow<List<FileTransferItem>> = _transferItems

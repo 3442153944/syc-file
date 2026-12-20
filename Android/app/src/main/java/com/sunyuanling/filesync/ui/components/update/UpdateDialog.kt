@@ -28,14 +28,24 @@ fun UpdateDialog() {
     val available by UpdateController.available.collectAsState()
     val dl by UpdateController.downloadState.collectAsState()
     val context = LocalContext.current
-    val info = available ?: return
+    UpdatePrompt(available ?: return, dl, UpdateController::dismiss) { UpdateController.downloadAndInstall(context) }
+}
+
+/** 交互由提示状态决定，测试可注入本地场景，不会触发真实安装。 */
+@Composable
+internal fun UpdatePrompt(
+    info: com.sunyuanling.filesync.update.UpdatePolicy.Offer,
+    dl: UpdateController.DownloadState,
+    dismiss: () -> Unit,
+    install: () -> Unit
+) {
 
     val downloading = dl is UpdateController.DownloadState.Downloading ||
             dl is UpdateController.DownloadState.Verifying
     val isError = dl is UpdateController.DownloadState.Error
 
     AlertDialog(
-        onDismissRequest = { if (!info.mandatory && !downloading) UpdateController.dismiss() },
+        onDismissRequest = { if (!info.mandatory && !downloading) dismiss() },
         title = {
             Text(if (info.mandatory) "发现重要更新" else "发现新版本")
         },
@@ -72,7 +82,7 @@ fun UpdateDialog() {
                     is UpdateController.DownloadState.Verifying ->
                         Text("校验安装包…", fontSize = 12.sp)
                     is UpdateController.DownloadState.ReadyToInstall ->
-                        Text("准备安装…", fontSize = 12.sp)
+                        Text("请在系统中确认安装或授权后点击继续安装", fontSize = 12.sp)
                     is UpdateController.DownloadState.Error ->
                         Text(s.message, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                     else -> {}
@@ -81,15 +91,15 @@ fun UpdateDialog() {
         },
         confirmButton = {
             Button(
-                onClick = { UpdateController.downloadAndInstall(context) },
+                onClick = install,
                 enabled = !downloading
             ) {
-                Text(if (isError) "重试" else "下载并安装")
+                Text(if (isError) "重试" else if (dl is UpdateController.DownloadState.ReadyToInstall) "继续安装" else "下载并安装")
             }
         },
         dismissButton = {
             if (!info.mandatory && !downloading) {
-                TextButton(onClick = { UpdateController.dismiss() }) { Text("稍后") }
+                TextButton(onClick = { dismiss() }) { Text("稍后") }
             }
         }
     )

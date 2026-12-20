@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.sunyuanling.filesync.AppConfig
-import com.sunyuanling.filesync.service.BackgroundMode
 import com.sunyuanling.filesync.service.RootKeepAlive
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
@@ -74,10 +73,8 @@ fun SyncSettingsScreen(navController: NavController) {
 
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
-    var savedMode by remember { mutableStateOf(BackgroundMode.read(context)) }
-    var mode by rememberSaveable { mutableStateOf(savedMode) }
     var managerAvailable by remember { mutableStateOf(false) }
-    fun managerIntent() = context.packageManager.getLaunchIntentForPackage(BackgroundMode.MANAGER)
+    fun managerIntent() = context.packageManager.getLaunchIntentForPackage("me.weishu.kernelsu")
     fun openManager(intent: Intent?) {
         if (intent == null || runCatching { context.startActivity(intent) }.isFailure) {
             Toast.makeText(context, "无法打开管理器，请在 KernelSU 中手动管理模块", Toast.LENGTH_LONG).show()
@@ -107,12 +104,18 @@ fun SyncSettingsScreen(navController: NavController) {
                 }.getOrNull()
             }
             if (uri == null) Toast.makeText(context, "无法准备模块，请尝试导出 ZIP", Toast.LENGTH_SHORT).show()
-            else openManager(Intent(Intent.ACTION_VIEW).setPackage(BackgroundMode.MANAGER)
+            else openManager(Intent(Intent.ACTION_VIEW).setPackage("me.weishu.kernelsu")
                 .setDataAndType(uri, "application/zip").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }
     }
     val paused by RootKeepAlive.paused.collectAsState()
     val running by SyncKeepAliveService.running.collectAsState()
+    val syncPid by SyncEngine.daemonPid.collectAsState()
+    val transferPid by com.sunyuanling.filesync.core.TransferBackend.independentPid.collectAsState()
+    val worker = transferPid.takeIf { it > 0 } ?: syncPid
+    androidx.compose.runtime.LaunchedEffect(worker) {
+        if (worker > 0) forceKeepAlive = true
+    }
     val recovery by SyncKeepAliveService.recovery.collectAsState()
 
     // 是否已在电池优化白名单
@@ -125,6 +128,7 @@ fun SyncSettingsScreen(navController: NavController) {
     var notificationsEnabled by remember { mutableStateOf(true) }
     var channelEnabled by remember { mutableStateOf(true) }
     LifecycleResumeEffect(Unit) {
+        RootKeepAlive.refresh()
         managerAvailable = managerIntent() != null
         notificationsEnabled = notifications.areNotificationsEnabled()
         channelEnabled = notifications.getNotificationChannel(SyncKeepAliveService.CHANNEL_ID)?.importance !=
@@ -147,15 +151,6 @@ fun SyncSettingsScreen(navController: NavController) {
                         saving = true
                         scope.launch {
                             try {
-                                val app = context.applicationContext
-                                val target = if (forceKeepAlive) mode else BackgroundMode.STANDARD
-                                if (!BackgroundMode.save(app, target)) {
-                                    ignoringBattery = SyncPowerPolicy.exempt(context)
-                                    val message = if (target == BackgroundMode.ROOT) "无法设置电池豁免，请检查 Root 授权"
-                                        else "无法保存，请检查原有电池豁免是否已撤销"
-                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                                    return@launch
-                                }
                                 val oldAuto = AppConfig.autoSyncEnabled
                                 val oldInterval = AppConfig.autoSyncIntervalMs
                                 val oldWifi = AppConfig.syncOnWifiOnly
@@ -175,20 +170,15 @@ fun SyncSettingsScreen(navController: NavController) {
                                     AppConfig.syncOnWifiOnly = oldWifi
                                     AppConfig.persistentDownloadEnabled = oldDownloads
                                     AppConfig.forceKeepAliveEnabled = oldKeep
-                                    val restored = BackgroundMode.save(app, savedMode)
+                                    Toast.makeText(context, "保存失败，已恢复原设置", Toast.LENGTH_LONG).show()
                                     ignoringBattery = SyncPowerPolicy.exempt(context)
-                                    savedMode = BackgroundMode.read(context)
-                                    Toast.makeText(context, if (restored) "保存失败，已恢复原设置"
-                                        else "保存失败，请检查电池豁免和运行模式", Toast.LENGTH_LONG).show()
                                     return@launch
                                 }
-                                savedMode = target
-                                mode = target
                                 val loggedIn = Request.hasToken()
                                 if (autoSync && loggedIn) {
                                     SyncEngine.start(context)
                                     SyncEngine.triggerCatchUp()
-                                } else SyncEngine.stop()
+                                } else SyncEngine.stop(context)
                                 if (forceKeepAlive && loggedIn) {
                                     if (!oldKeep) SyncKeepAliveService.resume(context) else SyncKeepAliveService.start(context)
                                     SyncKeepAliveService.refresh(context)
@@ -214,20 +204,25 @@ fun SyncSettingsScreen(navController: NavController) {
         ) {
             val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             val service = when {
-                paused && forceKeepAlive -> "已手动暂停"
+                paused && forceKeepAlive -> "已暂停，下次打开主界面时恢复"
                 running -> "服务运行中"
                 recovery -> "等待补同步"
                 else -> "服务已停止"
             }
-            val battery = if (ignoringBattery) "电池已豁免" else "电池未豁免"
-            val pending = forceKeepAlive != AppConfig.forceKeepAliveEnabled || forceKeepAlive && mode != savedMode
-            val current = if (AppConfig.forceKeepAliveEnabled) savedMode.label else "已关闭"
+            val host = when {
+                paused -> "自动同步已暂停"
+                worker > 0 -> "Rust 独立服务 · PID $worker"
+                !AppConfig.autoSyncEnabled -> "自动同步未开启"
+                else -> "标准服务"
+            }
+            val pending = forceKeepAlive != AppConfig.forceKeepAliveEnabled
+            val current = if (AppConfig.forceKeepAliveEnabled) "已开启" else "已关闭"
             Card(modifier = Modifier.fillMaxWidth(), colors = colors) {
                 Column {
                     SettingsSwitchItem(
                         label = "后台运行",
-                        subtitle = if (pending) "当前$current · 更改待保存" else "$service · $battery",
-                        enabled = !saving,
+                        subtitle = if (pending) "当前$current · 更改待保存" else "$service · $host",
+                        enabled = !saving && worker == 0,
                         checked = forceKeepAlive,
                         onCheckedChange = { forceKeepAlive = it }
                     )
@@ -241,41 +236,18 @@ fun SyncSettingsScreen(navController: NavController) {
                     }
                     if (forceKeepAlive) {
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                        Column(Modifier.selectableGroup()) {
-                            BackgroundMode.entries.forEach { option ->
-                                val selected = option == mode
-                                Row(
-                                    Modifier.fillMaxWidth().selectable(selected, enabled = !saving,
-                                        role = Role.RadioButton, onClick = { mode = option })
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(option.label, style = MaterialTheme.typography.titleSmall,
-                                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                                        Text(when (option) {
-                                            BackgroundMode.STANDARD -> "前台服务与定时补同步"
-                                            BackgroundMode.ROOT -> "仅管理 FileSync 的电池优化豁免"
-                                            BackgroundMode.EXTERNAL -> if (managerAvailable) "标准服务 · 管理器内手动打开设置" else "标准服务 · 可导出设置模块"
-                                        }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    RadioButton(selected = selected, onClick = null, enabled = !saving)
-                                }
+                        Text("获得 Root 授权后自动由 Rust 独立服务接管，未授权时使用 Android 服务。", modifier = Modifier.padding(16.dp))
+                        Row(Modifier.padding(horizontal = 8.dp)) {
+                            if (managerAvailable) TextButton(enabled = !saving, onClick = { importModule() }) {
+                                Text("导入设置模块")
                             }
-                        }
-                        if (mode == BackgroundMode.EXTERNAL) {
-                            Row(Modifier.padding(horizontal = 8.dp)) {
-                                if (managerAvailable) TextButton(enabled = !saving, onClick = { importModule() }) {
-                                    Text("导入设置模块")
+                            TextButton(enabled = !saving, onClick = {
+                                runCatching { exportZip.launch(moduleName) }.onFailure {
+                                    Toast.makeText(context, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
                                 }
-                                TextButton(enabled = !saving, onClick = {
-                                    runCatching { exportZip.launch(moduleName) }.onFailure {
-                                        Toast.makeText(context, "无法打开文件选择器", Toast.LENGTH_SHORT).show()
-                                    }
-                                }) { Text("导出 ZIP") }
-                                if (managerAvailable) TextButton(enabled = !saving, onClick = { openManager(managerIntent()) }) {
-                                    Text("管理器")
-                                }
+                            }) { Text("导出 ZIP") }
+                            if (managerAvailable) TextButton(enabled = !saving, onClick = { openManager(managerIntent()) }) {
+                                Text("管理器")
                             }
                         }
                         if (AppConfig.forceKeepAliveEnabled && (running || recovery || paused)) {
@@ -291,7 +263,7 @@ fun SyncSettingsScreen(navController: NavController) {
                             }
                         }
                     }
-                    if (forceKeepAlive && !ignoringBattery && mode == BackgroundMode.STANDARD) {
+                    if (forceKeepAlive && !ignoringBattery && worker == 0) {
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         TextButton(
                             onClick = {

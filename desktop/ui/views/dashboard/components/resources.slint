@@ -1,0 +1,58 @@
+import { Theme } from "@ui/theme.slint";
+import { Overview } from "@ui/views/dashboard/bridge.slint";
+
+export component Resources inherits Rectangle {
+    // 资源区在窄屏上下排布，避免磁盘进度和容量挤占 CPU、内存读数。
+    in property <bool> stacked;
+    private property <length> disk-height: max(1, Overview.disks.length) * Theme.rpx(24);
+    height: stacked ? Theme.rpx(94) + disk-height : max(Theme.rpx(96), disk-height);
+    HorizontalLayout {
+        x: 0; y: 0;
+        width: root.stacked ? root.width : root.width * 0.42;
+        height: Theme.rpx(86);
+        spacing: Theme.rpx(16);
+        for name[i] in ["CPU", "内存"] : VerticalLayout {
+            width: (parent.width - Theme.rpx(16)) / 2;
+            spacing: Theme.rpx(2);
+            Text { text: name; color: Theme.muted; font-size: Theme.rpx(13); }
+            Text {
+                text: i == 0 ? Overview.cpu : Overview.memory;
+                color: Theme.text; font-size: Theme.rpx(26); font-weight: 600;
+            }
+            Text {
+                text: i == 0 ? Overview.cores : Overview.memory-size;
+                color: Theme.muted; font-size: Theme.rpx(12); overflow: elide;
+            }
+        }
+    }
+    VerticalLayout {
+        x: root.stacked ? 0 : root.width * 0.45;
+        y: root.stacked ? Theme.rpx(94) : 0;
+        width: root.width - self.x;
+        height: root.disk-height;
+        for disk in Overview.disks : HorizontalLayout {
+            spacing: Theme.rpx(8);
+            Text {
+                width: min(Theme.rpx(70), root.width * 0.15); text: disk.name;
+                color: Theme.muted; overflow: elide; vertical-alignment: center; font-size: Theme.rpx(12);
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                Rectangle {
+                    height: Theme.rpx(6); y: (parent.height - self.height) / 2;
+                    background: Theme.border; border-radius: Theme.rpx(3);
+                    Rectangle {
+                        x: 0; background: disk.percentage >= 90 ? Theme.danger : disk.percentage >= 70 ? Theme.warning : Theme.primary;
+                        width: parent.width * clamp(disk.percentage / 100, 0, 1);
+                        border-radius: Theme.rpx(3);
+                    }
+                }
+            }
+            Text { text: disk.caption; color: Theme.muted; font-size: Theme.rpx(12); vertical-alignment: center; }
+        }
+        if Overview.disks.length == 0 : Text {
+            text: Overview.state == "加载中…" ? "正在读取磁盘…" : "无可用磁盘";
+            color: Theme.muted; font-size: Theme.rpx(13);
+        }
+    }
+}

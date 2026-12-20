@@ -1,5 +1,6 @@
 package com.sunyuanling.filesync
 
+@kotlinx.serialization.Serializable
 enum class LogLevel {
     /** 开发者 */
     Debugger,
@@ -68,7 +69,7 @@ object AppConfig {
     /**
      * 持久化续传总开关（默认关）。
      * 开启后：未完成下载任务持久化到本地，app 被结束/重启后自动恢复续传
-     * （基于 PRDownloader 的 resume DB）。
+     * （由 Rust 传输队列持久化进度）。
      * 这也是后续"定时同步/文件夹实时同步"引擎的地基。
      */
     var persistentDownloadEnabled = false
@@ -77,10 +78,7 @@ object AppConfig {
      * 强制保活（默认关）。
      * 开启后：启动前台保活服务（SyncKeepAliveService，dataSync 类型常驻通知），
      * 持有 WebSocket 连接并在断线后持续重连，app 退到后台也保持在线可接收同步任务。
-     * 具体模式见 BackgroundMode：
-     * - STANDARD：前台服务 + 定时补同步，依赖系统 START_STICKY（厂商 ROM 不保证）；
-     * - ROOT：标准服务 + 本应用电池优化豁免（需要 Root 执行 cmd deviceidle）；
-     * - EXTERNAL：同标准模式，KernelSU 仅提供手动设置入口。
+     * 已授权时由独立 Rust 服务运行任务，Android 负责通知和网络策略。
      */
     var forceKeepAliveEnabled = false
 

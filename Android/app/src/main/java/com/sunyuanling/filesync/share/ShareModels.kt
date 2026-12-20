@@ -27,10 +27,9 @@ data class SharePage(val list: List<ShareLink>? = emptyList(), val total: Long =
 @Serializable
 data class ShareTask(
     val id: String, val name: String, val path: String, val size: Long,
-    val owner: Long, val base: String, val realm: String = base, val uploadId: String = "",
+    val owner: Long, val base: String, val realm: String = base,
     val state: String = "等待", val sent: Long = 0, val error: String = "",
-    val result: ShareLink? = null,
-    val routeCount: Int = 0
+    val result: ShareLink? = null
 ) {
     val running get() = state == "正在暂存" || state == "等待" || state == "上传中"
     val percent get() = if (size <= 0) null else (sent.toDouble() * 100 / size).toInt().coerceIn(0, 100)

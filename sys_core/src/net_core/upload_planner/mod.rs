@@ -243,10 +243,10 @@ pub fn initial_window(bps: f64, _rtt: Duration, _chunk: u64) -> usize {
     ((bps / PER_STREAM_BPS).ceil() as usize).clamp(1, MAX_PER_NODE_CONCURRENCY)
 }
 
-/// 加窗上限：慢链路不需要几十路并发，高带宽链路才放开。
+/// 加窗上限：允许低估的链路逐步试到 12 路，仍受每节点内存预算约束。
 pub fn growth_cap(bps: f64, window_cap: usize) -> usize {
     let base = initial_window(bps, Duration::ZERO, 0);
-    (base.saturating_mul(3)).max(2).min(window_cap)
+    (base.saturating_mul(3)).max(12).min(window_cap)
 }
 
 /// 一段数据的期限 = RTT + 2.5×(bytes/带宽)，clamp [20s,180s]。

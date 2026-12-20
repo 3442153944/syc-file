@@ -26,7 +26,7 @@
                 "tauri",
                 "dev"
             ],
-            "cwd": "${workspaceFolder}/filesync-desktop",
+            "cwd": "${workspaceFolder}/web-view",
             "console": "integratedTerminal",
             "skipFiles": [
                 "<node_internals>/**"
@@ -40,7 +40,7 @@
             "runtimeArgs": [
                 "dev"
             ],
-            "cwd": "${workspaceFolder}/filesync-desktop",
+            "cwd": "${workspaceFolder}/web-view",
             "console": "integratedTerminal",
             "serverReadyAction": {
                 "pattern": "Local:\\s+(https?://\\S+)",
@@ -78,7 +78,7 @@
                 "--bundles",
                 "deb"
             ],
-            "cwd": "${workspaceFolder}/filesync-desktop",
+            "cwd": "${workspaceFolder}/web-view",
             "console": "integratedTerminal",
             "skipFiles": [
                 "<node_internals>/**"
@@ -123,7 +123,7 @@
             "runtimeArgs": [
                 "scripts/deploy-web.sh"
             ],
-            "cwd": "${workspaceFolder}/filesync-desktop",
+            "cwd": "${workspaceFolder}/web-view",
             "console": "integratedTerminal",
             "skipFiles": [
                 "<node_internals>/**"
@@ -140,7 +140,7 @@
                 "--pin",
                 "--desktop"
             ],
-            "cwd": "${workspaceFolder}/filesync-desktop",
+            "cwd": "${workspaceFolder}/web-view",
             "console": "integratedTerminal",
             "skipFiles": [
                 "<node_internals>/**"

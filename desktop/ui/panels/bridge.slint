@@ -1,0 +1,30 @@
+// Rust 和辅助页面共享的视图状态。回调只传操作名和行号，原始记录由 Rust 保管。
+export global PanelsBridge {
+    in-out property <string> current;
+    in-out property <bool> busy;
+    in-out property <string> status;
+    in-out property <string> keyword;
+    in-out property <int> number: 1;
+    in-out property <int> total;
+    in-out property <int> selected: -1;
+    in-out property <[string]> columns;
+    in-out property <[int]> widths;
+    in-out property <[[string]]> rows;
+    in-out property <[string]> metrics;
+    in-out property <string> platform: "android";
+    in-out property <string> draft;
+    in-out property <string> second;
+    in-out property <string> third;
+    in-out property <string> confirm;
+    in-out property <string> detail;
+    in-out property <[string]> actions;
+    in-out property <string> hint;
+    in-out property <bool> paged;
+    in-out property <int> revision;
+    in-out property <[float]> samples;
+    in-out property <string> plot-title;
+    in-out property <bool> creating;
+    callback show-tab(string);
+    callback run(string);
+    callback select-row(int);
+}

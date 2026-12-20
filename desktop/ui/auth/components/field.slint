@@ -1,0 +1,72 @@
+// 账号、密码和初始化输入框共用编辑与清空行为。
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { Icons } from "@ui/assets/icons.slint";
+import { Theme } from "@ui/theme.slint";
+
+// 保留原生文本编辑、输入法和键盘操作。长账号或密码横向跟随插入点。
+export component AuthField inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> secret;
+    in property <bool> enabled;
+    in-out property <string> text <=> editor.text;
+    private property <bool> revealed;
+    callback accepted();
+    forward-focus: editor;
+    height: Theme.rpx(28) + Theme.rpx(40);
+    public function reset() {
+        root.revealed = false;
+        root.text = "";
+    }
+    Text {
+        x: Theme.rpx(2); y: 0; width: parent.width - self.x; height: Theme.rpx(20);
+        text: root.label; horizontal-alignment: left; color: Theme.text; font-size: Theme.rpx(14);
+        vertical-alignment: center;
+    }
+    Rectangle {
+        y: Theme.rpx(28); height: Theme.rpx(40);
+        border-radius: Theme.rpx(6); border-width: Theme.line;
+        border-color: editor.has-focus || toggle.hovered ? Theme.primary : Theme.border;
+        background: Theme.surface;
+        Rectangle {
+            x: Theme.rpx(14); width: parent.width - self.x - toggle.width; clip: true;
+            Text {
+                width: 100%; horizontal-alignment: left; text: root.hint; color: Theme.muted.transparentize(0.3);
+                visible: editor.text == "" && editor.preedit-text == "";
+                font-size: Theme.rpx(15); vertical-alignment: center;
+            }
+            editor := TextInput {
+                private property <length> scroll-x;
+                x: max(min(0, parent.width - self.width - self.text-cursor-width), min(0, self.scroll-x));
+                width: max(parent.width - self.text-cursor-width, self.preferred-width);
+                height: 100%;
+                vertical-alignment: center;
+                color: Theme.text; font-size: Theme.rpx(15);
+                selection-background-color: Theme.primary;
+                selection-foreground-color: Theme.on-brand;
+                enabled: root.enabled;
+                accessible-label: root.label;
+                input-type: root.secret && !root.revealed ? InputType.password : InputType.text;
+                cursor-position-changed(pos) => {
+                    self.scroll-x = min(-pos.x + parent.width - self.text-cursor-width, max(-pos.x, self.scroll-x));
+                }
+                changed has-focus => { if !self.has-focus { root.revealed = false; } }
+                accepted => { root.accepted(); }
+            }
+        }
+        toggle := YlButton {
+            variant: YlButtonStyle.icon-only;
+            x: parent.width - self.width; width: parent.height;
+            y: (parent.height - self.height) / 2;
+            visible: root.secret || root.text != "";
+            enabled: root.enabled && self.visible;
+            description: root.secret ? (root.revealed ? "隐藏密码" : "显示密码") : "清空";
+            icon: !root.secret ? Icons.close : root.revealed ? Icons.eye : Icons.eye-slash;
+            clicked => {
+                editor.focus();
+                if root.secret { root.revealed = !root.revealed; }
+                else { root.reset(); }
+            }
+        }
+    }
+}

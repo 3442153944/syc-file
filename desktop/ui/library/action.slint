@@ -1,0 +1,12 @@
+import { YlButton } from "@ui/components/yl-button.slint";
+import { LibraryBridge } from "@ui/library/bridge.slint";
+
+// 文件操作共用命令分发和忙碌状态，按钮外观由 YlButton 统一处理。
+export component LibraryAction inherits YlButton {
+    in property <string> command;
+    in property <bool> requires-selection;
+    // 忙碌状态独立传给 YlButton，分页和上传按钮自定义 enabled 时仍然防止重复提交。
+    loading: LibraryBridge.busy;
+    enabled: !root.requires-selection || LibraryBridge.selected >= 0;
+    clicked => { LibraryBridge.action(root.command); }
+}

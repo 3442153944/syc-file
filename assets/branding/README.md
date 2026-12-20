@@ -9,7 +9,7 @@
 生成双端资源：
 
 ```powershell
-pnpm --dir filesync-desktop exec tauri icon assets/branding/icon-manifest.json -o filesync-desktop/src-tauri/icons
+pnpm --dir web-view exec tauri icon assets/branding/icon-manifest.json -o web-view/src-tauri/icons
 ```
 
-生成的 Android `mipmap-*` PNG 放入 `Android/app/src/main/res`，相同资源名不保留重复 WebP。Windows 使用 `filesync-desktop/src-tauri/icons` 中的 ICO 和 PNG。512 像素商店图标保存在 `sizes/512x512.png`。
+生成的 Android `mipmap-*` PNG 放入 `Android/app/src/main/res`，相同资源名不保留重复 WebP。Windows 使用 `web-view/src-tauri/icons` 中的 ICO 和 PNG。512 像素商店图标保存在 `sizes/512x512.png`。

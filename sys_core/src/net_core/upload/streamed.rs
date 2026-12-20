@@ -348,8 +348,48 @@ async fn transfer_until_done(
     let mut tasks: JoinSet<()> = JoinSet::new();
     let mut handles: HashMap<u64, (String, AbortHandle)> = HashMap::new();
     let mut metas: HashMap<u64, PartMeta> = HashMap::new();
+    // 每片最多两个通知，完成/取消后按 seq 忽略迟到通知。
+    let (stage_tx, mut stage_rx) = mpsc::unbounded_channel::<(u64, bool)>();
+    let mut last_trace = Instant::now();
+    let mut last_bytes = committed.load(Ordering::Relaxed);
+    let mut last_state = HashMap::new();
+    let mut pacing: HashMap<String, (u32, u128)> = HashMap::new();
+    let mut stall_at = tokio::time::Instant::now() + STALL_TIMEOUT;
 
     loop {
+        if last_trace.elapsed() >= Duration::from_secs(1) {
+            let elapsed = last_trace.elapsed().as_secs_f64();
+            let now_bytes = committed.load(Ordering::Relaxed);
+            let mut entries = Vec::new();
+            for (id, w, size, active, queued, extra, bytes, growth) in planner.pipeline_stats() {
+                let ok = stats.get(&id).map_or(0, |st| st.bytes);
+                let prev = last_state
+                    .insert(id.clone(), (w, size, ok))
+                    .unwrap_or((w, size, 0));
+                let reason = if w < prev.0 || size < prev.1 {
+                    "down"
+                } else if w > prev.0 {
+                    "window_up"
+                } else if size > prev.1 {
+                    "part_up"
+                } else {
+                    "hold"
+                };
+                let (delayed, max_ms) = pacing.remove(&id).unwrap_or_default();
+                entries.push(format!("{id}:w={w},part={size},active={active},body_done={queued},early={extra},inflight_B={bytes},ok_Bps={:.0},adjust={reason},staggered={delayed},max_delay_ms={max_ms},{growth}",ok.saturating_sub(prev.2) as f64/elapsed));
+            }
+            client.info(
+                "upload",
+                format!(
+                    "[pipeline] ack_Bps={:.0} remaining_B={} {}",
+                    (now_bytes - last_bytes).max(0) as f64 / elapsed,
+                    planner.remaining_bytes(),
+                    entries.join(" ")
+                ),
+            );
+            last_trace = Instant::now();
+            last_bytes = now_bytes;
+        }
         match planner.next_task() {
             planner::Task::Chunk(t) => {
                 let meta = PartMeta {
@@ -366,8 +406,24 @@ async fn transfer_until_done(
                 let path = file_path.to_path_buf();
                 let uid = upload_id.clone();
                 let seq = t.seq;
+                let now = Instant::now();
+                let start = planner.reserve_start(seq, now);
+                if start > now {
+                    let entry = pacing.entry(t.node.clone()).or_default();
+                    entry.0 += 1;
+                    entry.1 = entry.1.max((start - now).as_millis());
+                }
+                let sender = stage_tx.clone();
+                let stage = Box::new(move |done: bool| {
+                    let _ = sender.send((seq, done));
+                });
+                stall_at = tokio::time::Instant::now() + STALL_TIMEOUT;
                 let handle = tasks.spawn(async move {
-                    let outcome = executor::execute_chunk(&client, &path, &uid, total, &t).await;
+                    if start > now {
+                        tokio::time::sleep_until(tokio::time::Instant::from_std(start)).await;
+                    }
+                    let outcome =
+                        executor::execute_chunk(&client, &path, &uid, total, &t, Some(stage)).await;
                     let _ = tx.send(outcome).await;
                 });
                 handles.insert(seq, (meta.node.clone(), handle));
@@ -415,8 +471,11 @@ async fn transfer_until_done(
                 committed.store(received, Ordering::Relaxed);
                 on_progress(received, total);
                 planner.resume(upload_id, &init.missing_ranges());
+                last_bytes = received;
+                stall_at = tokio::time::Instant::now() + STALL_TIMEOUT;
             }
             planner::Task::Wait => {
+                let alarm = planner.tail_alarm(Instant::now());
                 let wake = if tasks.is_empty() {
                     tokio::select! {
                         o = rx.recv() => o.map(Wake::Outcome),
@@ -424,11 +483,22 @@ async fn transfer_until_done(
                     }
                 } else {
                     tokio::select! {
+                        biased;
                         o = rx.recv() => o.map(Wake::Outcome),
+                        _ = tokio::time::sleep(alarm.map_or(STALL_TIMEOUT, |v| v.0)), if alarm.is_some() => {
+                            let (_,seq,elapsed_ms) = alarm.unwrap();
+                            Some(Wake::Outcome(Outcome::Report(planner::Report::ChunkSlow { seq, elapsed_ms })))
+                        }
+                        _ = tokio::time::sleep_until(stall_at) => Some(Wake::Stalled),
+                        Some((seq,queued)) = stage_rx.recv() => {
+                            planner.body_stage(seq,queued);
+                            continue;
+                        }
+                        _ = tokio::time::sleep(Duration::from_secs(1).saturating_sub(last_trace.elapsed())) => continue,
                         j = tasks.join_next() => Some(Wake::TaskDone(j)),
-                        _ = tokio::time::sleep(STALL_TIMEOUT) => Some(Wake::Stalled),
                     }
                 };
+                stall_at = tokio::time::Instant::now() + STALL_TIMEOUT;
                 match wake {
                     Some(Wake::Outcome(Outcome::Report(r))) => {
                         if let planner::Report::ChunkOk { seq, bytes, .. } = &r {

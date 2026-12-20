@@ -82,7 +82,9 @@
         </activity>
 
         <service
-                android:name=".service.DownloadService"
+                android:name=".service.TransferService"
+                android:process=":client_core"
+                android:stopWithTask="false"
                 android:exported="false"
                 android:foregroundServiceType="dataSync" />
 
@@ -99,18 +101,25 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User enabled floating file drop target for quick sharing" />
         </service>
 
-        <service android:name=".service.SyncRecoveryJob"
+        <provider android:name=".core.ClientCoreProvider"
+                  android:authorities="${applicationId}.client_core"
+                  android:process=":client_core"
+                  android:exported="false" />
+
+        <receiver android:name=".service.PauseSyncReceiver" android:process=":client_core" android:exported="false" />
+        <service android:name=".service.SyncRecoveryJob" android:process=":client_core"
                 android:permission="android.permission.BIND_JOB_SERVICE"
                 android:exported="true" />
         <service
                 android:name=".service.SyncKeepAliveService"
+                android:process=":client_core"
                 android:stopWithTask="false"
                 android:exported="false"
                 android:foregroundServiceType="dataSync" />
 
         <!-- 开机/升级后恢复用户显式开启的保活；force-stop 或通知栏关闭后不恢复 -->
         <receiver
-                android:name=".receiver.BootReceiver"
+                android:name=".receiver.BootReceiver" android:process=":client_core"
                 android:enabled="true"
                 android:exported="false">
             <intent-filter>

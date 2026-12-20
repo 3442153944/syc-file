@@ -141,6 +141,7 @@ pub(super) async fn execute_chunk(
     upload_id: &str,
     total_size: i64,
     t: &planner::ChunkTask,
+    body_stage: Option<Box<dyn Fn(bool) + Send + Sync>>,
 ) -> Outcome {
     let data = match crate::file_core::file::read_range(
         file,
@@ -159,7 +160,14 @@ pub(super) async fn execute_chunk(
     let host_timeout = deadline + Duration::from_secs(5);
     let resp = tokio::time::timeout(
         deadline,
-        client.upload_range(Some(&t.url), upload_id, t.offset, data, Some(host_timeout)),
+        client.upload_range(
+            Some(&t.url),
+            upload_id,
+            t.offset,
+            data,
+            Some(host_timeout),
+            body_stage,
+        ),
     )
     .await;
     let resp = match resp {
@@ -284,7 +292,7 @@ mod execution_tests {
             bytes: 5,
         };
         let started = tokio::time::Instant::now();
-        let result = execute_chunk(&client, &file, "session", 5, &task).await;
+        let result = execute_chunk(&client, &file, "session", 5, &task, None).await;
         std::fs::remove_file(file).unwrap();
         // 到期只说明「链路慢」，不再是「链路死」：回报 ChunkSlow，由调度器降窗重排。
         assert!(matches!(

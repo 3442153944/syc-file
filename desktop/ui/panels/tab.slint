@@ -1,0 +1,9 @@
+import { YlButton } from "@ui/components/yl-button.slint";
+import { PanelsBridge as B } from "@ui/panels/bridge.slint";
+
+// 只分发切换请求，选中状态以 Rust 返回的当前子页为准。
+export component PanelTab inherits YlButton {
+    in property <string> target;
+    selected: B.current == root.target;
+    clicked => { B.show-tab(root.target); }
+}

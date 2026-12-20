@@ -41,6 +41,7 @@ const (
 
 // 冲突解决方式
 const (
+	ResolutionMerged       = "merged"        // 源设备完成自动合并并提交结果
 	ResolutionAcceptServer = "accept_server" // 接受服务端版本，丢弃本地隔离副本
 	ResolutionKeepLocal    = "keep_local"    // 保留本地版本，以当前 trunk 为 base 重新提交
 )

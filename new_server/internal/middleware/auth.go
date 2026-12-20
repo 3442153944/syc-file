@@ -132,7 +132,7 @@ func Auth() gin.HandlerFunc {
 				remaining := time.Until(claims.ExpiresAt.Time)
 				refreshThreshold := time.Duration(live.Auth.RefreshExpire) * 24 * time.Hour
 				// 访客账号自带有效期，token 不续期（续了就活过账号了）
-				if accountAlive && remaining < refreshThreshold && level > 0 {
+				if claims.Pairing == "" && accountAlive && remaining < refreshThreshold && level > 0 {
 					roles := claims.Roles
 					canRefresh := true
 					if userLookup != nil {

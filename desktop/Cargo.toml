@@ -1,0 +1,33 @@
+[package]
+name = "filesync-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-18", "software-renderer-systemfonts"] }
+sys_core = { path = "../sys_core", features = ["client_core", "yl_table_core"] }
+tokio = { version = "1", features = ["full"] }
+
+serde = {version = "1", features = ["derive"]}
+serde_json = "1"
+uuid = {version = "1", features = ["v4"]}
+reqwest = {version = "0.12", default-features = false, features = ["json","rustls-tls","multipart","stream"]}
+rfd = "0.15"
+notify = "6.1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+arboard = {version = "3", default-features = false}
+
+[build-dependencies]
+slint-build = "1.19.1"
+tauri-winres = "0.3.6"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "net", "io-util"] }
+
+# 关闭这两个 C 依赖的调试信息，避免 cc-rs 传入 /Z7 导致 MSVC 报 D8050。
+[profile.dev.package.ring]
+debug = false
+
+[profile.dev.package.libsqlite3-sys]
+debug = false

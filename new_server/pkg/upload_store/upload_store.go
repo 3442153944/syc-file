@@ -66,6 +66,9 @@ type Session struct {
 	Status     string `redis:"status"`      // uploading / completed
 	HistoryID  uint64 `redis:"history_id"`
 	CreatedAt  int64  `redis:"created_at"`
+	// 同步上传初始化时看到的目标版本。空基线表示只能新建，不能覆盖并发创建的文件。
+	Sync     bool   `redis:"sync"`
+	BaseHash string `redis:"base_hash"`
 	// QuickShare 粘贴快传模式：complete 不建 file 记录/同步派发，直接生成分享记录。
 	QuickShare bool   `redis:"quick_share"`
 	ResultJSON string `redis:"result_json"`
@@ -131,7 +134,7 @@ func estimateSessionBytes(s *Session) int {
 	const perString = 40 // string header + map/list 记账等摊销
 	n := 256 + perString*6
 	n += len(s.ID) + len(s.FileName) + len(s.TargetPath) + len(s.TempPath)
-	n += len(s.MerkleRoot) + len(s.FileHash) + len(s.Leaves) + len(s.Status) + len(s.ResultJSON)
+	n += len(s.BaseHash) + len(s.MerkleRoot) + len(s.FileHash) + len(s.Leaves) + len(s.Status) + len(s.ResultJSON)
 	n += len(s.Intervals)
 	return n
 }
@@ -235,19 +238,20 @@ func (s *UploadStore) removeEntryLocked(e *metaCacheEntry) {
 // Create 写入会话元数据并设置 TTL（不预建位图，首个快照 PersistBitmap 时创建）。
 func (s *UploadStore) Create(ctx context.Context, sess *Session, ttl time.Duration) error {
 	m := map[string]interface{}{
-		"user_id":        sess.UserID,
-		"file_name":      sess.FileName,
-		"target_path":    sess.TargetPath,
-		"temp_path":      sess.TempPath,
-		"total_size":     sess.TotalSize,
-		"chunk_size":     sess.ChunkSize,
-		"chunk_count":    sess.ChunkCount,
-		"merkle_root":    sess.MerkleRoot,
-		"file_hash":      sess.FileHash,
-		"leaves":         sess.Leaves,
-		"status":         sess.Status,
-		"history_id":     sess.HistoryID,
-		"created_at":     sess.CreatedAt,
+		"user_id":     sess.UserID,
+		"file_name":   sess.FileName,
+		"target_path": sess.TargetPath,
+		"temp_path":   sess.TempPath,
+		"total_size":  sess.TotalSize,
+		"chunk_size":  sess.ChunkSize,
+		"chunk_count": sess.ChunkCount,
+		"merkle_root": sess.MerkleRoot,
+		"file_hash":   sess.FileHash,
+		"leaves":      sess.Leaves,
+		"status":      sess.Status,
+		"history_id":  sess.HistoryID,
+		"created_at":  sess.CreatedAt,
+		"sync":        sess.Sync, "base_hash": sess.BaseHash,
 		"quick_share":    sess.QuickShare,
 		"streaming":      sess.Streaming,
 		"intervals":      sess.Intervals,
@@ -285,20 +289,21 @@ func (s *UploadStore) Get(ctx context.Context, id string) (*Session, error) {
 func sessionFromMap(id string, m map[string]string) *Session {
 	atoi := func(k string) int64 { v, _ := strconv.ParseInt(m[k], 10, 64); return v }
 	return &Session{
-		ID:            id,
-		UserID:        uint(atoi("user_id")),
-		FileName:      m["file_name"],
-		TargetPath:    m["target_path"],
-		TempPath:      m["temp_path"],
-		TotalSize:     atoi("total_size"),
-		ChunkSize:     atoi("chunk_size"),
-		ChunkCount:    int(atoi("chunk_count")),
-		MerkleRoot:    m["merkle_root"],
-		FileHash:      m["file_hash"],
-		Leaves:        m["leaves"],
-		Status:        m["status"],
-		HistoryID:     uint64(atoi("history_id")),
-		CreatedAt:     atoi("created_at"),
+		ID:         id,
+		UserID:     uint(atoi("user_id")),
+		FileName:   m["file_name"],
+		TargetPath: m["target_path"],
+		TempPath:   m["temp_path"],
+		TotalSize:  atoi("total_size"),
+		ChunkSize:  atoi("chunk_size"),
+		ChunkCount: int(atoi("chunk_count")),
+		MerkleRoot: m["merkle_root"],
+		FileHash:   m["file_hash"],
+		Leaves:     m["leaves"],
+		Status:     m["status"],
+		HistoryID:  uint64(atoi("history_id")),
+		CreatedAt:  atoi("created_at"),
+		Sync:       m["sync"] == "1", BaseHash: m["base_hash"],
 		QuickShare:    m["quick_share"] == "1",
 		ResultJSON:    m["result_json"],
 		Streaming:     m["streaming"] == "1",

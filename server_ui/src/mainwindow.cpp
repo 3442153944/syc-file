@@ -27,6 +27,97 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QListWidget>
+#include <QMessageBox>
+
+namespace {
+class PairingDialog final : public QDialog {
+    IpcHttpClient ipc_;
+    QListWidget *list_;
+    QLabel *status_;
+    QPushButton *approve_, *reject_, *revoke_;
+    void updateButtons() {
+        const auto *row = list_->currentItem();
+        const bool pending = row && row->data(Qt::UserRole + 1).toBool();
+        approve_->setEnabled(pending);
+        reject_->setEnabled(pending);
+        revoke_->setEnabled(row && !pending);
+    }
+    void request(const QString &action = {}) {
+        QJsonObject payload;
+        if (!action.isEmpty()) {
+            auto *row = list_->currentItem();
+            if (!row) return;
+            const auto id = row->data(Qt::UserRole).toString();
+            const QString verb = action == "approve" ? tr("批准") : action == "reject" ? tr("拒绝") : tr("撤销");
+            QMessageBox confirm(QMessageBox::Question, tr("设备授权"),
+                tr("确认%1以下设备？\n%2").arg(verb, row->text()), QMessageBox::Yes | QMessageBox::Cancel, this);
+            confirm.setTextFormat(Qt::PlainText);
+            confirm.setDefaultButton(QMessageBox::Cancel);
+            if (confirm.exec() != QMessageBox::Yes) return;
+            payload.insert("action",action);
+            payload.insert("id",id);
+        }
+        list_->clear();
+        updateButtons();
+        status_->setText(tr("正在连接本机服务…"));
+        auto done = [this](bool ok,int code,const QByteArray &body,const QString &) {
+            const auto data = QJsonDocument::fromJson(body).object();
+            if (!ok || code!=200 || !data.contains("pending")) {
+                status_->setText(tr("请求失败。请检查后端版本或刷新已过期的申请。"));
+                return;
+            }
+            for (const bool pending : {true,false}) {
+                const auto rows = data.value(pending ? "pending" : "approved").toArray();
+                for (const auto &v : rows) {
+                    const auto o = v.toObject();
+                    auto *item = new QListWidgetItem(
+                        tr("%1    账户 %2    配对码 %3\n设备 %4")
+                        .arg(pending ? tr("待确认") : tr("已授权"),o["username"].toString(),
+                             o["code"].toString(),o["device"].toString()),list_);
+                    item->setData(Qt::UserRole,o["id"].toString());
+                    item->setData(Qt::UserRole+1,pending);
+                }
+            }
+            status_->setText(list_->count() ? tr("请当面核对账户和两端的 12 位配对码。申请 5 分钟内有效。") : tr("暂无设备申请或授权"));
+        };
+        if (action.isEmpty()) ipc_.get("/pairing",done);
+        else ipc_.post("/pairing",QJsonDocument(payload).toJson(QJsonDocument::Compact),"application/json",done);
+    }
+public:
+    PairingDialog(BackendClient *client,QWidget *owner) : QDialog(owner) {
+        setWindowTitle(tr("设备授权"));
+        resize(610,410);
+        auto *layout = new QVBoxLayout(this);
+        status_ = new QLabel(this);
+        layout->addWidget(status_);
+        list_=new QListWidget(this);
+        list_->setSpacing(5);
+        layout->addWidget(list_);
+        auto *buttons=new QDialogButtonBox(this);
+        auto add = [this,buttons](const QString &text,const QString &action) {
+            auto *button=buttons->addButton(text,QDialogButtonBox::ActionRole);
+            connect(button,&QPushButton::clicked,this,[this,action]{request(action);});
+            return button;
+        };
+        add(tr("刷新"),{});
+        approve_=add(tr("批准"),"approve");
+        reject_=add(tr("拒绝"),"reject");
+        revoke_=add(tr("撤销授权"),"revoke");
+        layout->addWidget(buttons);
+        connect(list_,&QListWidget::currentRowChanged,this,[this]{updateButtons();});
+        const auto info=client->readRuntime();
+        ipc_.setEndpoint(info.ipc,info.token);
+        request();
+    }
+};
+}
+
 namespace {
 
 void repolish(QWidget *widget)
@@ -134,6 +225,12 @@ void MainWindow::buildSidebar()
     navOverview_ = makeNav(QStringLiteral("概览"), icons::Glyph::Home, 0);
     navConfig_ = makeNav(QStringLiteral("配置"), icons::Glyph::Settings, 1);
     navLogs_ = makeNav(QStringLiteral("日志"), icons::Glyph::Document, 2);
+
+    auto *pair = new QPushButton(QStringLiteral("设备授权"), sidebar_);
+    pair->setObjectName(QStringLiteral("NavButton"));
+    pair->setMinimumHeight(38);
+    layout->addWidget(pair);
+    connect(pair, &QPushButton::clicked, this, [this] { PairingDialog(client_, this).exec(); });
 
     connect(navGroup, &QButtonGroup::idClicked, this, &MainWindow::selectPage);
 

@@ -1,6 +1,5 @@
 package com.sunyuanling.filesync
 
-import com.sunyuanling.filesync.core.UploadRoutes
 import com.sunyuanling.filesync.util.UploadStaging
 import com.sunyuanling.filesync.share.ShareTask
 import org.junit.Assert.*
@@ -10,17 +9,6 @@ import org.junit.rules.TemporaryFolder
 
 class QuickShareProgressTest {
     @get:Rule val temporary = TemporaryFolder()
-
-    @Test fun countsOnlyDistinctSuccessfulChunkEntries() {
-        val routes = UploadRoutes()
-        val path = "/file/upload/chunk"
-        assertNull(routes.accepted("/file/upload/init", 200, "a"))
-        assertNull(routes.accepted(path, 503, "b"))
-        assertEquals(1, routes.accepted(path, 200, "a"))
-        assertNull(routes.accepted(path, 200, "a/"))
-        assertEquals(2, routes.accepted(path, 200, "b"))
-        assertNull(routes.accepted("/file/upload/complete", 200, "c"))
-    }
 
     @Test fun stagingReportsBytesBeforeCompletion() {
         val bytes = ByteArray(600001)

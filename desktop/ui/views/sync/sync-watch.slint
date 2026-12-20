@@ -1,0 +1,21 @@
+import { ToolRow } from "@ui/components/page-layout.slint";
+import { Theme } from "@ui/theme.slint";
+import { LibraryAction } from "@ui/library/action.slint";
+import { YlButtonStyle } from "@ui/components/yl-button.slint";
+import { LineEdit } from "std-widgets.slint";
+import { LibraryBridge } from "@ui/library/bridge.slint";
+
+export component WatchActions inherits ToolRow {
+    in property <bool> active;
+    // 只在监听页读取事件，离开页面不停止后台监听。
+    Timer {
+        running: root.active && LibraryBridge.watching;
+        interval: 350ms;
+        triggered => { LibraryBridge.action("watch-poll"); }
+    }
+    spacing: Theme.rpx(8);
+    LineEdit { min-width: Theme.rpx(146); text <=> LibraryBridge.folder; placeholder-text: "本地目录"; horizontal-stretch: 1; read-only: LibraryBridge.watching; }
+    LibraryAction { text: "选择目录"; command: "pick"; enabled: !LibraryBridge.watching; }
+    LibraryAction { text: LibraryBridge.watching ? "停止监听" : "开始监听"; command: LibraryBridge.watching ? "watch-stop" : "watch-start"; variant: YlButtonStyle.primary; }
+    LibraryAction { text: "清空记录"; command: "watch-clear"; }
+}

@@ -52,7 +52,8 @@
 | **数据库** | **MySQL** `8.0` | 业务数据，GORM `AutoMigrate` 维护表结构 |
 | **缓存/队列** | **Redis** `8.x` | 在线设备、同步队列与锁、上传会话、剪贴板历史 |
 | **部署** | Linux（Ubuntu）· systemd · NGINX `1.28` · frp / Cloudflare Tunnel | 后端内置 supervisor 托管 frpc / ddns-go |
-| **桌面端** | **Tauri 2** + **Rust**（reqwest / tokio-tungstenite / notify）· **Vue 3** + TypeScript + Vite + **Naive UI** + Pinia | Windows 为主，Linux 可构建；前端亦可 Web 模式运行 |
+| **原生桌面端（迁移中）** | **Rust + Slint** | [desktop](desktop/README.md) 已接入共享服务器探测 API |
+| **Web 与旧桌面端** | **Tauri 2** + **Rust**（reqwest / tokio-tungstenite / notify）· **Vue 3** + TypeScript + Vite + **Naive UI** + Pinia | Windows 为主，Linux 可构建；前端亦可 Web 模式运行 |
 | **Android 端** | **Kotlin** `2.4` · Jetpack Compose (Material3) · OkHttp `5.3` · kotlinx-serialization | `minSdk 26` / `targetSdk 37`；Rust JNI 核心 |
 | **HarmonyOS 端** | **ArkTS** + **ArkUI**（HarmonyOS NEXT，API 22） | Rust NAPI 核心；仅 arm64-v8a / x86_64 |
 
@@ -90,7 +91,7 @@
 | :--- | :--- |
 | `new_server/` | Go 后端（含 `sync_core/` Rust 核心、`internal/vpn/` 组网、`SYNC_PROTOCOL.md` 同步契约、`deploy/` 部署模板） |
 | `filesync-cli/` | `syc` 命令行：登录 / 设备 / 组网 / 探测 / 隧道 |
-| `filesync-desktop/` | 桌面端（Tauri + Vue，内置 Windows WireGuard 1.1.1） |
+| `web-view/` | Vue Web 前端与旧版 Tauri 桌面端（内置 Windows WireGuard 1.1.1） |
 | `Android/` | Android 客户端（含 `filecore_jni/`） |
 | `harmony/` | 鸿蒙客户端 |
 

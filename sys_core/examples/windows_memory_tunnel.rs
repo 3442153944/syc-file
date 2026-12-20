@@ -7,7 +7,7 @@ fn main() -> Result<(), String> {
         process::{Command, Stdio},
     };
     let executable = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../filesync-desktop/src-tauri/resources/wireguard/wireguard.exe");
+        .join("../web-view/src-tauri/resources/wireguard/wireguard.exe");
     let wg = executable.with_file_name("wg.exe");
     let iface = "fs-memory-test";
     let status = Command::new("sc.exe")

@@ -24,7 +24,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.sunyuanling.filesync.AppConfig
-import com.sunyuanling.filesync.api.update.UpdateApi
 import com.sunyuanling.filesync.network.Request
 import com.sunyuanling.filesync.router.MonitorListDestination
 import com.sunyuanling.filesync.router.PermissionDestination
@@ -269,18 +268,12 @@ fun AboutScreen(
                     if (checking) return@Button
                     checking = true
                     scope.launch {
-                        UpdateApi.check(UpdateController.currentVersionCode(context))
-                            .onSuccess { resp ->
-                                val data = resp.data
-                                if (data != null && data.hasUpdate && data.release != null) {
-                                    // 有新版本：交给统一的更新弹窗流程
-                                    UpdateController.checkForUpdate(context, manual = true)
-                                } else {
-                                    Toast.makeText(context, "已是最新版本", Toast.LENGTH_SHORT).show()
-                                }
+                        UpdateController.checkNow(context, manual = true)
+                            .onSuccess { available ->
+                                if (!available) Toast.makeText(context, "已是最新版本", Toast.LENGTH_SHORT).show()
                             }
                             .onFailure {
-                                Toast.makeText(context, "检查更新失败：${it.message}", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "检查更新失败，请检查网络和登录状态", Toast.LENGTH_SHORT).show()
                             }
                         checking = false
                     }

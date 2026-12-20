@@ -47,6 +47,7 @@ impl Planner {
         };
         let bytes = match kind {
             ProbeKind::Tiny => 0,
+            ProbeKind::Throughput if self.phase == super::Phase::Transfer => PROBE_SMALL_BYTES,
             ProbeKind::Throughput => self
                 .nodes
                 .iter()
@@ -126,7 +127,7 @@ impl Planner {
         }
         if kind == ProbeKind::Throughput {
             self.recovering.remove(node);
-            if refine {
+            if refine && self.phase != super::Phase::Transfer {
                 self.queue_probe(node, ProbeKind::Throughput);
             }
         }

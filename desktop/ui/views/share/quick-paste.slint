@@ -1,0 +1,12 @@
+import { ToolRow } from "@ui/components/page-layout.slint";
+import { Theme } from "@ui/theme.slint";
+import { LibraryAction } from "@ui/library/action.slint";
+import { YlButtonStyle } from "@ui/components/yl-button.slint";
+
+export component QuickPasteActions inherits ToolRow {
+    spacing: Theme.rpx(8);
+    LibraryAction { text: "粘贴快传"; command: "paste"; variant: YlButtonStyle.primary; }
+    LibraryAction { text: "选择文件快传"; command: "quick"; }
+    LibraryAction { text: "复制链接"; command: "quick-copy"; requires-selection: true; }
+    Rectangle { horizontal-stretch: 1; }
+}

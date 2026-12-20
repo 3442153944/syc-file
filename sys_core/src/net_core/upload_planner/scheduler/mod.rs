@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use super::*;
 
 mod adaptive;
+mod coordination;
 mod dispatch;
 mod node;
 mod probe;
@@ -25,12 +26,22 @@ enum Phase {
 
 /// 在途的一段上传。
 struct Inflight {
+    trial: bool,
+    base: u64,
+    started: Instant,
+    full: bool,
+    refill: bool,
+    queued: bool,
+    advanced: bool,
+    slow_after: f64,
+    sent_window: usize,
     node: String,
     offset: u64,
     len: u64,
 }
 
 pub struct Planner {
+    coord: coordination::Coordination,
     total_size: u64,
     adjust_cooldown: Duration,
     now_ms: i64,
@@ -88,6 +99,7 @@ impl Planner {
             nodes.push(NodeRuntime::new(cfg, state));
         }
         Ok(Planner {
+            coord: Default::default(),
             total_size: input.total_size,
             adjust_cooldown: cooldown,
             now_ms: input.now_ms,
@@ -148,6 +160,7 @@ impl Planner {
         self.retries.clear();
         self.slow_strikes.clear();
         self.inflight.clear();
+        self.coord.begin();
     }
 
     pub fn request_reinit(&mut self) {

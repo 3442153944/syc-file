@@ -1,0 +1,24 @@
+// Rust 负责查询、任务和确认状态，页面通过 action 提交操作，selected 表示当前页内的行号。
+export global LibraryBridge {
+    in-out property <string> title;
+    in-out property <string> description;
+    in-out property <string> mode;
+    in-out property <string> path;
+    in-out property <string> folder;
+    in-out property <string> remote;
+    in-out property <string> direction;
+    in-out property <string> share;
+    in-out property <string> input;
+    in-out property <string> prompt;
+    in-out property <bool> editing;
+    in-out property <string> progress;
+    in-out property <bool> busy;
+    in-out property <bool> watching;
+    in-out property <int> selected: -1;
+    in-out property <int> current: 1;
+    in-out property <int> total;
+    in-out property <[string]> columns;
+    in-out property <[int]> widths;
+    in-out property <[[string]]> rows;
+    callback action(string);
+}

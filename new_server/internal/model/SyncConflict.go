@@ -23,11 +23,14 @@ type SyncConflict struct {
 	BaseHash      *string `gorm:"size:64" json:"base_hash"`   // 客户端修改前的 base
 	ServerVersion uint    `gorm:"not null;default:0" json:"server_version"`
 
-	Status     string     `gorm:"size:20;not null;default:pending;index" json:"status"` // pending/resolved
-	Resolution *string    `gorm:"size:20" json:"resolution"`                            // accept_server/keep_local
-	ResolvedAt *time.Time `json:"resolved_at"`
-	CreatedAt  time.Time  `gorm:"autoCreateTime" json:"created_at"`
-	UpdatedAt  time.Time  `gorm:"autoUpdateTime" json:"updated_at"`
+	Status     string  `gorm:"size:20;not null;default:pending;index" json:"status"` // pending/resolved
+	Resolution *string `gorm:"size:20" json:"resolution"`                            // accept_server/keep_local
+	// 用户选择与设备完成是两个阶段，只有设备已发布结果并清理待处理副本才填写以下字段。
+	AppliedHash *string    `gorm:"size:64" json:"applied_hash,omitempty"`
+	AppliedAt   *time.Time `json:"applied_at,omitempty"`
+	ResolvedAt  *time.Time `json:"resolved_at"`
+	CreatedAt   time.Time  `gorm:"autoCreateTime" json:"created_at"`
+	UpdatedAt   time.Time  `gorm:"autoUpdateTime" json:"updated_at"`
 }
 
 func (SyncConflict) TableName() string { return "sync_conflict" }

@@ -1,0 +1,53 @@
+// 存储空间是文件列表的上一级，选中磁盘后由文件页打开对应目录。
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { Theme, Card } from "@ui/theme.slint";
+import { ScrollView } from "std-widgets.slint";
+
+// 磁盘卡片使用与列表相同的行索引，打开时由 Rust 根据原始条目检查访问权限。
+export component StorageGrid inherits Rectangle {
+    // 每行依次为名称、使用百分比、已用容量、可用容量、状态和总容量。
+    in property <[[string]]> disks;
+    in property <bool> busy;
+    callback enter(int);
+    private property <int> columns: self.width >= Theme.rpx(1280) ? 4 : self.width >= Theme.rpx(960) ? 3 : self.width >= Theme.rpx(640) ? 2 : 1;
+    private property <length> cell: (self.width - Theme.rpx(18) + Theme.rpx(16)) / columns;
+    min-height: Theme.rpx(184);
+    vertical-stretch: 1;
+    if disks.length == 0: Text {
+        text: root.busy ? "正在读取…" : "暂无可用存储空间，请联系管理员分配";
+        color: Theme.muted; wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center;
+    }
+    ScrollView {
+        content-height: max(self.height, ceil(root.disks.length / root.columns) * Theme.rpx(200));
+        content-width: root.width - Theme.rpx(18);
+        for disk[i] in root.disks: Card {
+            x: mod(i,root.columns) * root.cell;
+            y: floor(i / root.columns) * Theme.rpx(200);
+            width: root.cell - Theme.rpx(16);
+            height: Theme.rpx(184);
+            VerticalLayout {
+                padding: Theme.rpx(16); spacing: Theme.rpx(8);
+                HorizontalLayout {
+                    spacing: Theme.rpx(10);
+                    Text { text: disk[0]; color: Theme.text; font-weight: 600; font-size: Theme.rpx(17); overflow: elide; horizontal-stretch: 1; }
+                    Text { text: disk[1] + "%"; color: Theme.muted; }
+                }
+                Rectangle {
+                    height: Theme.rpx(8); background: Theme.border; border-radius: Theme.rpx(4);
+                    Rectangle {
+                        width: parent.width * clamp(disk[1].to-float()/100,0,1);
+                        background: disk[1].to-float() > 85 ? Theme.danger : Theme.primary;
+                        border-radius: Theme.rpx(4);
+                    }
+                }
+                Text { text: "可用 " + disk[3] + " / 共 " + disk[5]; color: Theme.muted; font-size: Theme.rpx(13); overflow: elide; }
+                Text { text: disk[0] == "我的文件空间" ? "含上传预占及已分配给下级的额度" : "已用 " + disk[2]; color: Theme.muted; font-size: Theme.rpx(12); overflow: elide; }
+                HorizontalLayout {
+                    Text { text: disk[4]; overflow: elide; color: disk[4] == "运行正常" ? Theme.primary : Theme.danger; horizontal-stretch: 1; vertical-alignment: center; }
+                    YlButton { text: "打开"; enabled: disk[4] == "运行正常" && !root.busy; variant: YlButtonStyle.primary; clicked => { root.enter(i); } }
+                }
+            }
+        }
+    }
+}
+

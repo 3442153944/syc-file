@@ -1,0 +1,23 @@
+import { ToolRow } from "@ui/components/page-layout.slint";
+import { YlButton } from "@ui/components/yl-button.slint";
+import { Theme } from "@ui/theme.slint";
+import { PanelsBridge as B } from "@ui/panels/bridge.slint";
+import { LineEdit } from "std-widgets.slint";
+
+// 切换新建状态时清空共用草稿，避免把选中用户的编辑内容带入新表单。
+export component ToggleCreateUser inherits YlButton {
+    text: B.creating ? "取消新建" : "新建用户";
+    enabled: !B.busy;
+    clicked => { B.creating = !B.creating; B.draft = ""; B.second = ""; B.confirm = ""; }
+}
+
+export component CreateUser inherits ToolRow {
+    spacing: Theme.rpx(8);
+    LineEdit { min-width: Theme.rpx(148); placeholder-text: "用户名"; text <=> B.draft; enabled: !B.busy && B.confirm == ""; }
+    LineEdit { min-width: Theme.rpx(148); placeholder-text: "初始密码"; input-type: password; text <=> B.second; enabled: !B.busy && B.confirm == ""; }
+    YlButton {
+        text: "创建普通用户";
+        enabled: !B.busy && B.confirm == "" && B.draft != "" && B.second != "";
+        clicked => { B.confirm = "创建普通用户"; }
+    }
+}

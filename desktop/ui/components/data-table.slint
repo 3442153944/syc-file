@@ -1,0 +1,216 @@
+import { Theme } from "@ui/theme.slint";
+
+export struct TableBand {
+    index: int,
+    offset: int,
+    size: int,
+}
+
+export struct TableSlice {
+    cols: [TableBand],
+    bands: [TableBand],
+    max-x: float,
+    max-y: float,
+    left: float,
+    top: float,
+    row-height: int,
+}
+
+export global TableBridge {
+    pure callback window-slice(int, int, [int], int, int, int, int) -> TableSlice;
+}
+
+component TableScrollbar inherits Rectangle {
+    in property <bool> horizontal;
+    in property <float> limit;
+    in property <float> offset;
+    callback scroll-to(float);
+    private property <length> track: horizontal ? self.width : self.height;
+    private property <length> thumb: min(track, max(Theme.rpx(26), track * (track / (track + limit * Theme.unit))));
+    private property <length> start: (track - thumb) * (offset / max(1, limit));
+    background: Theme.surface;
+    Rectangle {
+        x: root.horizontal ? root.start : Theme.rpx(3);
+        y: root.horizontal ? Theme.rpx(3) : root.start;
+        width: root.horizontal ? root.thumb : Theme.rpx(6);
+        height: root.horizontal ? Theme.rpx(6) : root.thumb;
+        background: area.has-hover || area.pressed ? Theme.muted : Theme.border;
+        border-radius: Theme.rpx(3);
+    }
+    area := TouchArea {
+        property <length> anchor;
+        property <length> cursor: root.horizontal ? self.mouse-x : self.mouse-y;
+        function drag() {
+            root.scroll-to(clamp((self.cursor - self.anchor) / max(Theme.line, root.track - root.thumb), 0, 1) * root.limit);
+        }
+        pointer-event(ev) => {
+            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                self.anchor = self.cursor >= root.start && self.cursor <= root.start + root.thumb
+                    ? self.cursor - root.start : root.thumb / 2;
+                self.drag();
+            }
+        }
+        moved => { if self.pressed { self.drag(); } }
+    }
+}
+
+// 滚动偏移、可见带和命中范围都通过 Theme.unit 在设计尺寸和逻辑像素之间换算。Slint 软件渲染器绘制文字，Rust 表格核心计算视口、列宽与固定表头位置。
+export component DataTable inherits Rectangle {
+    in property <[string]> columns;
+    in property <[int]> widths;
+    in property <[[string]]> rows;
+    in-out property <int> selected: -1;
+    in property <string> empty-text: "暂无数据";
+    in property <string> scroll-key;
+    changed scroll-key => { root.reset-scroll(); }
+    callback row-selected(int);
+    callback row-activated(int);
+    callback row-context(int);
+    private property <int> scroll-x;
+    private property <int> scroll-y;
+    private property <TableSlice> frame: TableBridge.window-slice(
+        rows.length, columns.length, widths,
+        round(self.width / Theme.unit) - 12, round(self.height / Theme.unit) - 12, scroll-x, scroll-y);
+    min-width: Theme.rpx(100);
+    min-height: Theme.rpx(90);
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    clip: true;
+    background: Theme.surface;
+    border-radius: Theme.rpx(7);
+
+    public function reset-scroll() {
+        scroll-x = 0;
+        scroll-y = 0;
+    }
+
+    function choose(index: int) {
+        keys.focus();
+        selected = index;
+        row-selected(index);
+    }
+
+    // 键盘选中行移出可见区域时才滚动视口。
+    function jump(i: int) {
+        if root.rows.length > 0 && root.frame.row-height > 0 {
+            let target = clamp(i, 0, root.rows.length - 1);
+            let start = target * root.frame.row-height;
+            let end = start + root.frame.row-height * 2 - root.height / Theme.unit + 24;
+            if start < root.frame.top {
+                root.scroll-y = start;
+            } else if end > root.frame.top {
+                root.scroll-y = round(end);
+            }
+            root.choose(target);
+        }
+    }
+    keys := FocusScope {
+        key-pressed(e) => {
+            let step = max(1, floor((root.height / Theme.unit - 24) / max(1, root.frame.row-height)) - 1);
+            if e.text == Key.DownArrow { root.jump(root.selected + 1); }
+            else if e.text == Key.UpArrow { root.jump(root.selected - 1); }
+            else if e.text == Key.PageDown { root.jump(root.selected + step); }
+            else if e.text == Key.PageUp { root.jump(root.selected - step); }
+            else if e.text == Key.Home { root.jump(0); }
+            else if e.text == Key.End { root.jump(root.rows.length - 1); }
+            else if e.text == Key.Return && root.selected >= 0 && root.selected < root.rows.length {
+                root.row-activated(root.selected);
+            } else { return reject; }
+            accept
+        }
+    }
+    TouchArea {
+        scroll-event(e) => {
+            if e.modifiers.shift && e.delta-x == 0 {
+                root.scroll-x = round(clamp(root.frame.left - e.delta-y / Theme.unit, 0, root.frame.max-x));
+            } else {
+                if e.delta-y != 0 { root.scroll-y = round(clamp(root.frame.top - e.delta-y / Theme.unit, 0, root.frame.max-y)); }
+                if e.delta-x != 0 { root.scroll-x = round(clamp(root.frame.left - e.delta-x / Theme.unit, 0, root.frame.max-x)); }
+            }
+            accept
+        }
+        for band in root.frame.bands: line := Rectangle {
+            property <[string]> cells: root.rows[band.index];
+            x: 0;
+            y: band.offset * Theme.unit;
+            width: root.width - Theme.rpx(12);
+            height: band.size * Theme.unit;
+            clip: true;
+            background: root.selected == band.index ? Theme.soft
+                : touch.has-hover ? Theme.bg : Theme.surface;
+            for col in root.frame.cols: Text {
+                x: (col.offset + 12) * Theme.unit;
+                width: max(1, col.size - 24) * Theme.unit;
+                height: parent.height;
+                text: col.index < line.cells.length ? line.cells[col.index] : "";
+                color: root.selected == band.index ? Theme.primary : Theme.text;
+                vertical-alignment: center;
+                font-size: Theme.rpx(14);
+                overflow: elide;
+            }
+            Rectangle { y: parent.height - Theme.line; height: Theme.line; background: Theme.border; }
+            touch := TouchArea {
+                clicked => { root.choose(band.index); }
+                double-clicked => { root.row-activated(band.index); }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                        root.choose(band.index);
+                        root.row-context(band.index);
+                    }
+                }
+            }
+        }
+        if root.rows.length == 0: Text {
+            text: root.empty-text;
+            color: Theme.muted;
+            y: root.frame.row-height * Theme.unit;
+            width: root.width;
+            height: root.height - self.y;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            font-size: Theme.rpx(14);
+        }
+        Rectangle {
+            y: 0;
+            height: root.frame.row-height * Theme.unit;
+            background: Theme.bg;
+            for col in root.frame.cols: Text {
+                x: (col.offset + 12) * Theme.unit;
+                width: max(1, col.size - 24) * Theme.unit;
+                height: parent.height;
+                text: root.columns[col.index];
+                color: Theme.text;
+                vertical-alignment: center;
+                font-size: Theme.rpx(13);
+                font-weight: 600;
+                overflow: elide;
+            }
+            Rectangle { y: parent.height - Theme.line; height: Theme.line; background: Theme.border; }
+            TouchArea { clicked => {} }
+        }
+    }
+    if frame.max-y > 0: TableScrollbar {
+        x: root.width - Theme.rpx(12);
+        y: root.frame.row-height * Theme.unit;
+        width: Theme.rpx(12);
+        height: root.height - self.y - Theme.rpx(12);
+        limit: root.frame.max-y;
+        offset: root.frame.top;
+        scroll-to(value) => { root.scroll-y = round(value); }
+    }
+    if frame.max-x > 0: TableScrollbar {
+        x: 0;
+        horizontal: true;
+        y: root.height - Theme.rpx(12);
+        width: root.width - Theme.rpx(12);
+        height: Theme.rpx(12);
+        limit: root.frame.max-x;
+        offset: root.frame.left;
+        scroll-to(value) => { root.scroll-x = round(value); }
+    }
+    Rectangle {
+        border-width: Theme.line;
+        border-color: Theme.border;
+        border-radius: Theme.rpx(7);
+    }
+}

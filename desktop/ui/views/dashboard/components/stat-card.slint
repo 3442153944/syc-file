@@ -1,0 +1,28 @@
+// 卡片只展示指标，菜单权限和点击目标由概览页决定。
+import { Icons } from "@ui/assets/icons.slint";
+import { Theme, Card } from "@ui/theme.slint";
+
+export component StatCard inherits Card {
+    in property <int> kind;
+    in property <string> label;
+    in property <string> value;
+    in property <string> hint;
+    in property <bool> clickable;
+    callback clicked();
+    border-color: clickable && hit.has-hover ? Theme.primary : Theme.border;
+    VerticalLayout {
+        padding: Theme.rpx(16); spacing: Theme.rpx(4);
+        HorizontalLayout {
+            Text { text: root.label; color: Theme.muted; font-size: Theme.rpx(13); horizontal-stretch: 1; }
+            Image {
+                width: Theme.rpx(20); height: self.width;
+                image-fit: contain; colorize: Theme.primary;
+                source: root.kind == 0 ? Icons.storage : root.kind == 1 ? Icons.devices
+                    : root.kind == 2 ? Icons.sync : Icons.done;
+            }
+        }
+        Text { text: root.value; color: Theme.text; font-weight: 600; font-size: Theme.rpx(28); overflow: elide; }
+        Text { text: root.hint; color: Theme.muted; font-size: Theme.rpx(12); overflow: elide; }
+    }
+    hit := TouchArea { enabled: root.clickable; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}

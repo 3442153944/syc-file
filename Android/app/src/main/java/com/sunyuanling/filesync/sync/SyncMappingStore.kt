@@ -1,11 +1,7 @@
-// sync/SyncMappingStore.kt
-// 职责：本设备的「同步文件夹 → 本地目录」映射。
-//
-// 同步文件夹（SyncFolder）由 Windows 端创建、存服务器 MySQL，是全用户共享的定义；
-// 而**本地映射是纯设备私有**——每台设备自己决定把某个 folder 映射到哪个本地目录、
-// 是否在本机启用。映射持久化在 <ExternalStorage>/FileSync/sync_mappings.json。
 package com.sunyuanling.filesync.sync
 
+import com.sunyuanling.filesync.core.BackendState
+import org.json.JSONObject
 import android.os.Environment
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,9 +27,6 @@ object SyncMappingStore {
 
     private const val TAG = "SyncMappingStore"
 
-    private val storeFile: File
-        get() = File(Environment.getExternalStorageDirectory(), "FileSync/sync_mappings.json")
-
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
     private val _mappings = MutableStateFlow<Map<Long, SyncMapping>>(emptyMap())
@@ -41,17 +34,10 @@ object SyncMappingStore {
 
     fun load() {
         runCatching {
-            if (!storeFile.exists()) return
-            val list = json.decodeFromString<List<SyncMapping>>(storeFile.readText())
+            val rows = BackendState.call("settings").getJSONArray("mappings")
+            val list = json.decodeFromString<List<SyncMapping>>(rows.toString())
             _mappings.value = list.associateBy { it.folderId }
-        }.onFailure { Log.w(TAG, "读取映射失败: ${it.message}") }
-    }
-
-    private fun persist() {
-        runCatching {
-            storeFile.parentFile?.mkdirs()
-            storeFile.writeText(json.encodeToString(_mappings.value.values.toList()))
-        }.onFailure { Log.w(TAG, "保存映射失败: ${it.message}") }
+        }.onFailure { Log.w(TAG, "读取映射失败",it) }
     }
 
     fun mappingFor(folderId: Long): SyncMapping? = _mappings.value[folderId]
@@ -61,13 +47,14 @@ object SyncMappingStore {
         _mappings.value[folderId]?.takeIf { it.enabled && it.localPath.isNotEmpty() }
 
     fun put(mapping: SyncMapping) {
-        _mappings.value = _mappings.value + (mapping.folderId to mapping)
-        persist()
+        BackendState.call("map", JSONObject().put("id",mapping.folderId)
+            .put("mapping",JSONObject(json.encodeToString(mapping)).put("enabled",mapping.enabled)))
+        load()
     }
 
     fun remove(folderId: Long) {
-        _mappings.value = _mappings.value - folderId
-        persist()
+        BackendState.call("map", JSONObject().put("id",folderId))
+        load()
     }
 
     /** 建议的默认本地路径：<ExternalStorage>/FileSync/sync/<文件夹名>。 */

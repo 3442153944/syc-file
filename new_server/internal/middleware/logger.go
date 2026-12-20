@@ -23,7 +23,7 @@ func ZapLogger() gin.HandlerFunc {
 		// ======== Debug 模式：捕获请求体 ========
 		var requestBody string
 		if logger.IsDebug() {
-			if c.Request.Body != nil {
+			if !redact && c.Request.Body != nil {
 				bodyBytes, err := io.ReadAll(c.Request.Body)
 				if err == nil {
 					requestBody = string(bodyBytes)
@@ -39,7 +39,7 @@ func ZapLogger() gin.HandlerFunc {
 
 		// ======== Debug 模式：包装 ResponseWriter 以捕获响应体 ========
 		var respWriter *responseBodyWriter
-		if logger.IsDebug() {
+		if logger.IsDebug() && !redact {
 			respWriter = &responseBodyWriter{ResponseWriter: c.Writer, body: &bytes.Buffer{}}
 			c.Writer = respWriter
 		}
@@ -134,7 +134,8 @@ func ZapLogger() gin.HandlerFunc {
 // sensitiveBodyPath 这些接口的请求/响应体里带凭据——管理员令牌、DSH 访问令牌、
 // VPS 节点入口秘钥。它们不能进日志：日志会轮转落盘，等同于把密钥抄了一份。
 func sensitiveBodyPath(path string) bool {
-	return strings.HasPrefix(path, "/v1/admin/vps/") ||
+	return strings.HasPrefix(path, "/v1/pair/") || path == "/v1/user/login" ||
+		strings.HasPrefix(path, "/v1/admin/vps/") ||
 		strings.HasPrefix(path, "/v1/admin/dsh/")
 }
 

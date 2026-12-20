@@ -1,0 +1,11 @@
+import { ToolRow } from "@ui/components/page-layout.slint";
+import { Theme } from "@ui/theme.slint";
+import { LibraryAction } from "@ui/library/action.slint";
+import { YlButtonStyle } from "@ui/components/yl-button.slint";
+import { LibraryBridge } from "@ui/library/bridge.slint";
+
+export component UploadActions inherits ToolRow {
+    spacing: Theme.rpx(8);
+    LibraryAction { text: "选择文件上传"; command: "upload"; variant: YlButtonStyle.primary; enabled: LibraryBridge.remote != ""; }
+    Rectangle { horizontal-stretch: 1; }
+}

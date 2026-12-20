@@ -216,6 +216,30 @@ func finishVerifiedUpload(c *gin.Context, db *gorm.DB, redisClient *redis.Client
 	if !sess.QuickShare && !checkFilePath(c, db, sess.TargetPath) {
 		return
 	}
+	if !sess.QuickShare {
+		// 两台设备可同时通过 init。完成时必须在同一路径锁下重新判断版本，
+		// 并一直持有到落盘和同步记录更新结束，不能只依赖不同 uploadID 的锁。
+		unlockPath := lockEdit(sess.TargetPath)
+		defer unlockPath()
+		if sess.Sync {
+			_, statErr := os.Stat(sess.TargetPath)
+			if statErr != nil && !os.IsNotExist(statErr) {
+				response.WriteHTTP(c, http.StatusOK, 500, "读取目标状态失败", nil)
+				return
+			}
+			current := ""
+			if statErr == nil {
+				current = pathHash(db, userID, sess.TargetPath)
+			}
+			if !canPublishSync(statErr == nil, current, sess.BaseHash, fileHashHex) {
+				if engine != nil && statErr == nil {
+					engine.ReportUploadConflict(userID, deviceID, sess.TargetPath, sess.FileName, sess.TotalSize, fileHashHex, sess.BaseHash)
+				}
+				response.WriteHTTP(c, http.StatusOK, 409, "传输期间目标已改变，保留本地分叉", gin.H{"conflict": true, "server_hash": current})
+				return
+			}
+		}
+	}
 	tMove := time.Now()
 	if err := synccore.Move(sess.TempPath, sess.TargetPath); err != nil {
 		logger.Logger.Error("落盘失败", zap.String("upload_id", uploadID), zap.String("dst", sess.TargetPath), zap.Error(err))
@@ -320,4 +344,12 @@ func lookupFileID(db *gorm.DB, userID uint, fullPath string) uint64 {
 		return 0
 	}
 	return f.ID
+}
+
+// canPublishSync 允许同内容幂等重试。目标消失或未经确认的新文件不得覆盖现有内容。
+func canPublishSync(exists bool, current, base, incoming string) bool {
+	if !exists {
+		return base == ""
+	}
+	return current != "" && (current == base || current == incoming)
 }

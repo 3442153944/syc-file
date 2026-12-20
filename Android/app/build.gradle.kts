@@ -13,7 +13,7 @@ plugins {
 // 版本名是唯一需要手改的地方；versionCode 由它推出：主*10000 + 次*100 + 修订（1.3.1 → 10301）。
 // 应用更新靠 versionCode 比大小：桌面端发布页按同一规则从版本名算出版本号，两边必须一致，
 // 否则装上新包后读到的 versionCode 仍是旧值，会一直提示有更新，系统也会因版本号相同/更低拒绝覆盖安装。
-val appVersionName = "1.6.1"
+val appVersionName = "1.6.2"
 val appVersionCode = appVersionName.split(".").map { it.toInt() }.let { (major, minor, patch) ->
     major * 10000 + minor * 100 + patch
 }
@@ -63,7 +63,11 @@ android {
     buildTypes {
         create("meshTest") {
             initWith(getByName("debug"))
-            applicationIdSuffix = ".meshtest"
+            applicationIdSuffix = when {
+                providers.gradleProperty("runtimeTest").orNull == "true" -> ".runtime.meshtest"
+                providers.gradleProperty("pairTest").orNull == "true" -> ".pair.meshtest"
+                else -> ".meshtest"
+            }
             matchingFallbacks += listOf("debug")
         }
         release {
@@ -97,6 +101,7 @@ android {
     // POI / xmlbeans / commons-* 携带重复的 license/notice/version 元数据，打包时需去重。
     // 注意：不要排除 .xsb（xmlbeans 编译后的 schema，运行期加载）与 META-INF/services（ServiceLoader 工厂），否则 OOXML 解析会崩。
     packaging {
+        jniLibs.useLegacyPackaging = true
         resources {
             excludes += setOf(
                 "META-INF/DEPENDENCIES",
@@ -163,11 +168,13 @@ dependencies {
     // Debug
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+    if (providers.gradleProperty("runtimeTest").orNull == "true") {
+        // 隔离界面测试使用空 Activity，避免主界面启动时跳转到系统权限设置页。
+        add("meshTestImplementation", libs.androidx.compose.ui.test.manifest)
+    }
 
     //路由
     implementation(libs.androidx.navigation.compose)
-    // 下载库
-    implementation(libs.prdownloader)
     implementation(libs.okio)
     implementation(libs.coil)
     implementation(kotlin("reflect"))
@@ -202,7 +209,7 @@ val buildRustJni = tasks.register<Exec>("buildRustJni") {
         rootProject.fileTree("build.ps1"),
         rootProject.fileTree("sync_core_jni") { include("**/*.rs", "Cargo.toml", "Cargo.lock", "build.rs") },
         rootProject.fileTree(rootProject.projectDir.parentFile.resolve("sys_core")) {
-            include("**/*.rs", "Cargo.toml", "Cargo.lock", "build.rs")
+            include("**/*.rs", "**/*.sql", "Cargo.toml", "Cargo.lock", "build.rs")
         }
     )
     outputs.dir(rustJniOutputDir)

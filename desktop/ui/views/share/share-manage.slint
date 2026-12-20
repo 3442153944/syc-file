@@ -1,0 +1,10 @@
+import { ToolRow } from "@ui/components/page-layout.slint";
+import { Theme } from "@ui/theme.slint";
+import { LibraryAction } from "@ui/library/action.slint";
+
+export component ShareActions inherits ToolRow {
+    spacing: Theme.rpx(8);
+    LibraryAction { text: "复制链接"; command: "copy"; requires-selection: true; }
+    LibraryAction { text: "撤销分享"; command: "revoke"; requires-selection: true; }
+    Rectangle { horizontal-stretch: 1; }
+}

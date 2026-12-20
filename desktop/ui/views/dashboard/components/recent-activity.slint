@@ -1,0 +1,37 @@
+import { Card, Theme } from "@ui/theme.slint";
+import { DataTable } from "@ui/components/data-table.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { Icons } from "@ui/assets/icons.slint";
+import { Overview } from "@ui/views/dashboard/bridge.slint";
+
+export component RecentActivity inherits Card {
+    in property <length> gap;
+    callback select-page(string);
+    private property <int> tab: 0;
+    vertical-stretch: 1;
+    VerticalLayout {
+        padding: root.gap; spacing: Theme.rpx(8);
+        HorizontalLayout {
+            height: Theme.rpx(22);
+            Text { text: "最近活动"; horizontal-stretch: 1; color: Theme.text; font-weight: 600; vertical-alignment: center; }
+            if Overview.show-transfers : YlButton { variant: YlButtonStyle.link; icon: Icons.next; trailing-icon: true; text: "传输列表"; clicked => { root.select-page("TransferList"); } }
+        }
+        HorizontalLayout {
+            height: Theme.rpx(30); spacing: Theme.rpx(24); alignment: start;
+            for name[i] in ["全部", "文件同步", "文件下载"] : YlButton {
+                variant: YlButtonStyle.tab;
+                height: parent.height;
+                text: name;
+                selected: root.tab == i;
+                clicked => { root.tab = i; }
+            }
+        }
+        DataTable {
+            columns: ["文件名称", "操作", "大小", "状态", "时间"];
+            widths: [max(180, round(self.width / Theme.unit) - 480), 100, 100, 110, 150];
+            rows: root.tab == 0 ? Overview.activity : root.tab == 1 ? Overview.sync-rows : Overview.download-rows;
+            empty-text: Overview.state == "加载中…" ? "正在加载…" : "暂无最近活动";
+            scroll-key: "recent-" + root.tab;
+        }
+    }
+}

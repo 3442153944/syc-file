@@ -2,6 +2,7 @@
 package com.sunyuanling.filesync.network
 
 import android.content.Context
+import com.sunyuanling.filesync.core.DevicePairing
 import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -38,6 +39,8 @@ object Request {
 
     private var appContext: Context? = null
 
+    private val PAIR_USER = stringPreferencesKey("paired_user")
+    private val PAIR_BASE = stringPreferencesKey("paired_server")
     private val TOKEN_KEY = stringPreferencesKey("token")
     private val USERNAME_KEY = stringPreferencesKey("saved_username")
     private val PASSWORD_KEY = stringPreferencesKey("saved_password")
@@ -88,33 +91,64 @@ object Request {
 
     suspend fun saveToken(token: String) {
         appContext?.dataStore?.edit { preferences ->
+            preferences.remove(PAIR_USER)
+            preferences.remove(PAIR_BASE)
             preferences[TOKEN_KEY] = token
         }
         Log.d(TAG, "Token 已保存")
         com.sunyuanling.filesync.mesh.MeshController.afterAuthentication()
     }
 
-    suspend fun getToken(): String? {
-        return appContext?.dataStore?.data?.map { preferences ->
-            preferences[TOKEN_KEY]
-        }?.first()
+    internal suspend fun syncSession(): Pair<String, String>? {
+        val context = appContext ?: return null
+        val prefs = context.dataStore.data.first()
+        val user = prefs[PAIR_USER] ?: return prefs[TOKEN_KEY]?.let { "" to it }
+        val base = prefs[PAIR_BASE] ?: return null
+        if (base != AppConfig.getBaseUrl()) return null
+        return DevicePairing.token(context, base, user)?.let { user to it }
+    }
+
+    suspend fun getToken(): String? = syncSession()?.second
+
+    suspend fun savePairedSession(base: String, user: String, token: String) {
+        check(AppConfig.getBaseUrl() == base) { "服务器入口已切换，请重试" }
+        DevicePairing.remember(base, user, token)
+        requireNotNull(appContext).dataStore.edit {
+            it.remove(TOKEN_KEY)
+            it[PAIR_USER] = user
+            it[PAIR_BASE] = base
+        }
+        com.sunyuanling.filesync.mesh.MeshController.afterAuthentication()
     }
 
     suspend fun clearToken() {
         com.sunyuanling.filesync.mesh.MeshController.disconnect()
-        com.sunyuanling.filesync.share.QuickShareController.cancelAll()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.sunyuanling.filesync.core.TransferBackend.call("transfer_logout")
+        }
         appContext?.dataStore?.edit { preferences ->
             preferences.remove(TOKEN_KEY)
+            preferences.remove(PAIR_USER)
+            preferences.remove(PAIR_BASE)
         }
+        DevicePairing.clear()
         appContext?.let { com.sunyuanling.filesync.service.SyncKeepAliveService.stop(it) }
-        com.sunyuanling.filesync.sync.SyncEngine.stop()
+        appContext?.let { com.sunyuanling.filesync.sync.SyncEngine.stopAndWait(it) }
         com.example.filesync.data.sync.WebSocketManager.disconnect()
         Log.d(TAG, "Token 已清除")
     }
 
     /** 本机设备 id：登录传给后端绑定 token，之后每个请求也带上供服务端核对。 */
     fun deviceId(): String {
+        if (appContext?.packageName?.endsWith(".pair.meshtest") == true) return "emulator-5557-test"
         return appContext?.let { com.sunyuanling.filesync.util.DeviceInfoUtil.getDeviceId(it) } ?: ""
+    }
+
+    suspend fun awaitingPairedNetwork(): Boolean {
+        val prefs = appContext?.dataStore?.data?.first() ?: return false
+        val user = prefs[PAIR_USER] ?: return false
+        val base = prefs[PAIR_BASE] ?: return false
+        return base == AppConfig.getBaseUrl() && DevicePairing.waitingForNetwork(base, user)
     }
 
     suspend fun hasToken(): Boolean {

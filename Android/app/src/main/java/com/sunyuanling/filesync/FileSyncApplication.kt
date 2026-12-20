@@ -15,11 +15,16 @@ class FileSyncApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val process = if (android.os.Build.VERSION.SDK_INT >= 28) Application.getProcessName()
+        else getSystemService(android.app.ActivityManager::class.java).runningAppProcesses
+            ?.firstOrNull { it.pid == android.os.Process.myPid() }?.processName
+        if (process == "$packageName:client_core") return
         // 主界面、系统分享和独立预览等入口统一计数，Activity 交接时仍视为应用内。
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             private var started = 0
 
             override fun onActivityStarted(activity: Activity) {
+                if (started == 0) com.sunyuanling.filesync.core.TransferBackend.restore()
                 started++
                 visible.value = true
             }
@@ -35,11 +40,23 @@ class FileSyncApplication : Application() {
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
-        if (packageName.endsWith(".meshtest")) ConfigManager.useIsolatedTestStorage()
-        runCatching { ConfigManager.init() }
+        com.sunyuanling.filesync.core.BackendState.init(this)
+        if (packageName.endsWith(".pair.meshtest")) {
+            AppConfig.server = "127.0.0.1"
+            AppConfig.port = 18991
+            AppConfig.isHttps = false
+            AppConfig.autoSyncEnabled = false
+        } else {
+            if (packageName.endsWith(".runtime.meshtest")) {
+                AppConfig.server="127.0.0.1"
+                AppConfig.port=18973
+                AppConfig.isHttps=false
+            }
+            ConfigManager.init()
+        }
         com.sunyuanling.filesync.service.RootKeepAlive.init(this)
         Request.init(this)
-        com.sunyuanling.filesync.core.SyncPlanner.init(this)
+        com.sunyuanling.filesync.core.TransferBackend.init(this)
         QuickShareController.init(this)
     }
 }

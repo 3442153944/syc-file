@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"hash/maphash"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -167,12 +168,17 @@ func encodeText(content, eol string, bom bool) []byte {
 	return out
 }
 
-// 按路径串行化「读-比对-写」：同一进程内两个保存请求不会交错。
-var editLocks gosync.Map
+// 编辑与上传共用固定数量的锁，避免大目录初次同步后永久保留每个文件的路径。
+// 不同文件若命中同一槽位仅会短暂串行，不影响版本判断。
+var editLocks [1024]gosync.Mutex
+var editSeed = maphash.MakeSeed()
 
 func lockEdit(path string) func() {
-	mu, _ := editLocks.LoadOrStore(path, &gosync.Mutex{})
-	m := mu.(*gosync.Mutex)
+	key := filepath.Clean(path)
+	if filepath.Separator == '\\' {
+		key = strings.ToLower(key)
+	}
+	m := &editLocks[maphash.String(editSeed, key)%uint64(len(editLocks))]
 	m.Lock()
 	return m.Unlock
 }

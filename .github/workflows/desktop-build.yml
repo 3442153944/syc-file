@@ -70,7 +70,7 @@ jobs:
         with:
           node-version: 20
           cache: pnpm
-          cache-dependency-path: filesync-desktop/pnpm-lock.yaml
+          cache-dependency-path: web-view/pnpm-lock.yaml
 
       - name: 安装 Rust
         uses: dtolnay/rust-toolchain@1.90.0
@@ -80,14 +80,14 @@ jobs:
       - name: Rust 依赖缓存
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: filesync-desktop/src-tauri
+          workspaces: web-view/src-tauri
 
       - name: 安装前端依赖
-        working-directory: filesync-desktop
+        working-directory: web-view
         run: pnpm install --frozen-lockfile
 
       - name: 构建
-        working-directory: filesync-desktop
+        working-directory: web-view
         env:
           DESKTOP_VERSION: ${{ inputs.version }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -115,7 +115,7 @@ jobs:
         with:
           name: filesync-desktop-${{ matrix.platform }}
           path: |
-            filesync-desktop/src-tauri/target/release/bundle/**
-            filesync-desktop/src-tauri/target/*/release/bundle/**
+            web-view/src-tauri/target/release/bundle/**
+            web-view/src-tauri/target/*/release/bundle/**
           if-no-files-found: error
           retention-days: 30

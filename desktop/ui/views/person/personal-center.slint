@@ -1,0 +1,12 @@
+import { ToolRow } from "@ui/components/page-layout.slint";
+import { Theme } from "@ui/theme.slint";
+import { PanelTab } from "@ui/panels/tab.slint";
+
+export component PersonalTabs inherits ToolRow {
+    spacing: Theme.rpx(8);
+    PanelTab { text: "登录设备"; target: "PersonalCenter"; }
+    PanelTab { text: "编辑资料"; target: "EditProfile"; }
+    PanelTab { text: "修改密码"; target: "ChangePassword"; }
+    PanelTab { text: "快传设置"; target: "QuickShareSettings"; }
+    Rectangle { horizontal-stretch: 1; }
+}

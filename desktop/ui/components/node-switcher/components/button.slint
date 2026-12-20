@@ -1,0 +1,48 @@
+import { Nodes } from "@ui/components/node-switcher/bridge.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { Theme } from "@ui/theme.slint";
+
+export component NodeButton inherits YlButton {
+    in property <string> server;
+    variant: YlButtonStyle.flat;
+    surface: true;
+    in property <bool> compact;
+    height: Theme.rpx(30);
+    width: Theme.rpx(compact ? 122 : 170);
+    description: "选择服务器节点";
+    clicked => { root.show(); }
+    function show() {
+        Nodes.show-at(root.absolute-position.x + root.width,
+            root.absolute-position.y + root.height + Theme.rpx(6));
+    }
+    for item in Nodes.items : Rectangle {
+        visible: item.url == root.server;
+        HorizontalLayout {
+            padding-left: Theme.rpx(8);
+            padding-right: Theme.rpx(6);
+            spacing: Theme.rpx(6);
+            Rectangle {
+                width: Theme.rpx(8);
+                height: self.width;
+                y: (root.height - self.height) / 2;
+                border-radius: self.width / 2;
+                background: item.state == "不可达" ? Theme.danger : item.state.ends-with("ms") ? Theme.primary : Theme.border;
+            }
+            if !root.compact : Text {
+                text: "节点";
+                color: Theme.muted;
+                font-size: Theme.rpx(12);
+                vertical-alignment: center;
+            }
+            Text {
+                text: item.name;
+                color: Theme.text;
+                font-size: Theme.rpx(13);
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+    }
+
+}

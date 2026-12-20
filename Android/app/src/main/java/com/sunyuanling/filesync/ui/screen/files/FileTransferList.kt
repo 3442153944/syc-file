@@ -28,6 +28,10 @@ import com.sunyuanling.filesync.router.PreviewDestination
 import com.sunyuanling.filesync.ui.viewModel.transmission.FileTransferStatus
 import com.sunyuanling.filesync.ui.viewModel.files.FileTransferListViewModel
 import com.sunyuanling.filesync.ui.viewModel.files.SortBy
+import com.sunyuanling.filesync.ui.viewModel.files.UploadRow
+import com.sunyuanling.filesync.ui.viewModel.files.UploadAction
+import com.sunyuanling.filesync.util.formatFileSize
+import androidx.compose.ui.text.style.TextOverflow
 
 
 @RequiresApi(Build.VERSION_CODES.O)
@@ -39,9 +43,7 @@ fun FileTransferListScreen(
     navController: NavController,
     viewModel: FileTransferListViewModel = viewModel()
 ) {
-    val uploads = com.sunyuanling.filesync.ui.viewModel.files.sharedUpload(navController)
-    val progress by uploads.currentUploadProgress.collectAsState()
-    val result by uploads.lastResult.collectAsState()
+    val uploads by viewModel.uploads.collectAsState(initial = emptyList())
     val transferItems by viewModel.transferItems.collectAsState()
     val filterStatus by viewModel.filterStatus.collectAsState()
     val sortBy by viewModel.sortBy.collectAsState()
@@ -56,7 +58,27 @@ fun FileTransferListScreen(
     var showSortMenu by remember { mutableStateOf(false) }
 
     val quick = visibleQuickTasks()
-    val recentQuick = quick.take(maxOf(1, quick.count { it.running }))
+    val uploadRows = remember(uploads, filterStatus, sortBy) {
+        val rows = uploads.filter { filterStatus == null || it.status == filterStatus }
+        when (sortBy) {
+            SortBy.TIME_DESC -> rows
+            SortBy.TIME_ASC -> rows.asReversed()
+            SortBy.NAME_ASC -> rows.sortedBy { it.name }
+            SortBy.NAME_DESC -> rows.sortedByDescending { it.name }
+            SortBy.SIZE_ASC -> rows.sortedBy { it.total }
+            SortBy.SIZE_DESC -> rows.sortedByDescending { it.total }
+        }.sortedBy { it.status.isTerminated }
+    }
+    val quickRows = quick.filter { task ->
+        filterStatus == null || when (task.state) {
+            "等待" -> FileTransferStatus.WAITING
+            "正在暂存", "上传中" -> if (task.percent == 100) FileTransferStatus.VERIFYING else FileTransferStatus.TRANSFERRING
+            "已暂停" -> FileTransferStatus.PAUSED
+            "失败" -> FileTransferStatus.FAILED
+            "已完成" -> FileTransferStatus.COMPLETED
+            else -> FileTransferStatus.CANCELLED
+        } == filterStatus
+    }
     val filteredItems = remember(transferItems, filterStatus, sortBy) {
         viewModel.getFilteredAndSortedItems()
     }
@@ -193,11 +215,11 @@ fun FileTransferListScreen(
                             }
                             DropdownMenu(expanded = showClearMenu, onDismissRequest = { showClearMenu = false }) {
                                 DropdownMenuItem(
-                                    text = { Text("清空已完成") },
+                                    text = { Text("清空已完成下载") },
                                     onClick = { viewModel.clearCompleted(); showClearMenu = false }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("清空全部") },
+                                    text = { Text("清空全部下载") },
                                     onClick = { viewModel.clearAll(); showClearMenu = false }
                                 )
                             }
@@ -215,21 +237,14 @@ fun FileTransferListScreen(
             Column(Modifier.fillMaxSize()) {
                 if (!isMultiSelect) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            val task = progress
-                            Text(task?.let { "正在上传 · ${it.currentIndex}/${it.totalCount}" } ?: result ?: "上传文件",
-                                style = MaterialTheme.typography.titleMedium)
-                            if (task != null) {
-                                Text(task.fileName, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis)
-                                LinearProgressIndicator({ task.progress }, Modifier.fillMaxWidth())
-                            }
-                        }
+                        Text("上传 ${uploads.size} · 快传 ${quick.size}", Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMedium)
                         TextButton({ navController.navigate(com.sunyuanling.filesync.router.FileUploadDestination) }) {
-                            Text(if (progress == null) "新建上传" else "管理上传")
+                            Text("新建上传")
                         }
                     }
                 }
-                if (filteredItems.isEmpty() && !isLoading && quick.isEmpty()) {
+                if (filteredItems.isEmpty() && !isLoading && quickRows.isEmpty() && uploadRows.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -246,7 +261,13 @@ fun FileTransferListScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (!isMultiSelect && quick.isNotEmpty()) {
+                        if (!isMultiSelect && uploadRows.isNotEmpty()) {
+                            item("upload-header") { Text("上传", style = MaterialTheme.typography.titleMedium) }
+                            items(uploadRows, key = { "upload-" + it.id }) { row ->
+                                UploadTaskRow(row) { action -> viewModel.controlUpload(row.id, action) }
+                            }
+                        }
+                        if (!isMultiSelect && quickRows.isNotEmpty()) {
                             item("quick-header") {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text("快传", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -255,7 +276,9 @@ fun FileTransferListScreen(
                                     }
                                 }
                             }
-                            items(recentQuick, key = { "quick-" + it.id }) { QuickTaskRow(it) }
+                            items(quickRows, key = { "quick-" + it.id }) { QuickTaskRow(it) }
+                        }
+                        if (!isMultiSelect && filteredItems.isNotEmpty() && (uploadRows.isNotEmpty() || quickRows.isNotEmpty())) {
                             item("download-header") { Text("下载", style = MaterialTheme.typography.titleMedium) }
                         }
                         items(filteredItems, key = { it.id }) { item ->
@@ -309,8 +332,43 @@ fun FileTransferListScreen(
     }
 }
 
+/** 操作只发给后台。等待新快照后更新进度，避免进程重建后显示虚假状态。 */
 @Composable
-fun TransferStatusChip(status: FileTransferStatus) {
+private fun UploadTaskRow(task: UploadRow, act: (UploadAction) -> Unit) {
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(task.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                    style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.width(8.dp))
+                TransferStatusChip(task.status, upload = true)
+            }
+            Text("上传至 ${task.destination.ifBlank { "/" }}", maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (task.status.isActive || task.status == FileTransferStatus.PAUSED) {
+                LinearProgressIndicator({ task.progress }, Modifier.fillMaxWidth())
+            }
+            if (task.error.isNotBlank()) Text(task.error, color = MaterialTheme.colorScheme.error)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${formatFileSize(task.done)} / ${formatFileSize(task.total)}", Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                when {
+                    task.status.isActive -> IconButton({ act(UploadAction.PAUSE) }) { Icon(Icons.Default.Pause, "暂停上传") }
+                    task.status == FileTransferStatus.PAUSED -> IconButton({ act(UploadAction.RESUME) }) { Icon(Icons.Default.PlayArrow, "继续上传") }
+                    task.status == FileTransferStatus.FAILED -> IconButton({ act(UploadAction.RETRY) }) { Icon(Icons.Default.Refresh, "重试上传") }
+                }
+                if (task.status.isTerminated) {
+                    IconButton({ act(UploadAction.REMOVE) }) { Icon(Icons.Default.Close, "移除上传记录") }
+                } else {
+                    IconButton({ act(UploadAction.CANCEL) }) { Icon(Icons.Default.Cancel, "取消上传") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TransferStatusChip(status: FileTransferStatus, upload: Boolean = false) {
     val (backgroundColor, contentColor, icon) = when (status) {
         FileTransferStatus.UNCONFIRMED -> Triple(
             MaterialTheme.colorScheme.surfaceVariant,
@@ -330,7 +388,7 @@ fun TransferStatusChip(status: FileTransferStatus) {
         FileTransferStatus.TRANSFERRING -> Triple(
             MaterialTheme.colorScheme.primaryContainer,
             MaterialTheme.colorScheme.onPrimaryContainer,
-            Icons.Default.CloudDownload
+            if (upload) Icons.Default.CloudUpload else Icons.Default.CloudDownload
         )
         FileTransferStatus.PAUSED -> Triple(
             MaterialTheme.colorScheme.surfaceVariant,

@@ -17,7 +17,6 @@ kotlinxSerialization = "1.9.0"
 lifecycle = "2.10.0"
 kotlinxCoroutines = "1.10.2"
 navigationCompose = "2.9.6"
-prdownloader = "0.6.0"
 coil = "2.7.0"
 material3 = "1.4.0"
 runtime = "1.11.2"
@@ -51,7 +50,6 @@ androidx-datastore-preferences = { group = "androidx.datastore", name = "datasto
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
-prdownloader = { group = "com.mindorks.android", name = "prdownloader", version.ref = "prdownloader" }
 blake3 = { group = "io.github.rctcwyvrn", name = "blake3", version.ref = "blake3" }
 
 # 预览：Media3（视频/音频流式播放，支持 Range 拖动/动态加载）

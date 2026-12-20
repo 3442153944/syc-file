@@ -214,6 +214,7 @@ Header: Token: <jwt>   (可选，query token 为主)
 | POST | /tasks/:id/failed | `{error}` | nil |
 | POST | /tasks/:id/blocked | `{reason}` | nil（转 waiting_unlock） |
 | GET | /conflicts | — | `[SyncConflict]`（status=pending 的待办） |
+| GET | /conflicts/:id | Device-Id 与登录设备一致 | 本账户、本设备的 SyncConflict，含离线期间的解决结果 |
 | POST | /conflicts/:id/resolve | `{resolution:"accept_server"\|"keep_local"}` | nil |
 | DELETE | /conflicts/:id | — | nil（清理残留记录） |
 

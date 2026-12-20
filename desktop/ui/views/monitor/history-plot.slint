@@ -1,0 +1,33 @@
+import { Theme } from "@ui/theme.slint";
+import { PanelsBridge as B } from "@ui/panels/bridge.slint";
+
+// 样本已在 Rust 端分桶并归一化，绘制时只按容器高度映射，不重新扫描原始历史。
+export component HistoryPlot inherits Rectangle {
+    height: Theme.rpx(128);
+    background: Theme.surface;
+    border-radius: Theme.rpx(8);
+    border-width: Theme.line;
+    border-color: Theme.border;
+    Text {
+        x: Theme.rpx(12); y: Theme.rpx(8);
+        width: parent.width - Theme.rpx(24);
+        overflow: elide;
+        text: B.plot-title;
+        font-size: Theme.rpx(13);
+        color: Theme.muted;
+    }
+    chart := Rectangle {
+        x: Theme.rpx(12);
+        width: parent.width - Theme.rpx(24);
+        y: Theme.rpx(36);
+        height: parent.height - Theme.rpx(48);
+        for sample[i] in B.samples : Rectangle {
+            property <length> step: chart.width / max(1, B.samples.length);
+            x: i * step;
+            y: chart.height - self.height;
+            width: max(Theme.line, step - Theme.line);
+            height: max(Theme.line, chart.height * sample);
+            background: Theme.primary;
+        }
+    }
+}

@@ -28,7 +28,7 @@ fn wireguard() -> Result<PathBuf> {
         base.join("wireguard.exe"),
         base.join("wireguard/wireguard.exe"),
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../filesync-desktop/src-tauri/resources/wireguard/wireguard.exe"),
+            .join("../web-view/src-tauri/resources/wireguard/wireguard.exe"),
     ]
     .into_iter()
     .find(|p| p.is_file())

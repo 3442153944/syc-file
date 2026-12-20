@@ -1,0 +1,32 @@
+import { ToolRow } from "@ui/components/page-layout.slint";
+// 剪贴板表单。输入先写入草稿，提交统一经过面板确认栏。
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { TextEdit } from "std-widgets.slint";
+import { Theme } from "@ui/theme.slint";
+import { PanelsBridge as B } from "@ui/panels/bridge.slint";
+
+export component ClipForm inherits ToolRow {
+    spacing: Theme.rpx(12);
+    row-height: Theme.rpx(100);
+    TextEdit {
+        min-width: Theme.rpx(152);
+        text <=> B.draft;
+        enabled: !B.busy && B.confirm == "";
+        horizontal-stretch: 1;
+        wrap: word-wrap;
+    }
+    VerticalLayout {
+        spacing: Theme.rpx(8);
+        YlButton {
+            text: "发送到其他设备";
+            enabled: !B.busy && B.confirm == "" && B.draft != "";
+            variant: YlButtonStyle.primary;
+            clicked => { B.confirm = "发送到其他设备"; }
+        }
+        YlButton {
+            text: "清空输入";
+            enabled: !B.busy && B.confirm == "";
+            clicked => { B.draft = ""; }
+        }
+    }
+}

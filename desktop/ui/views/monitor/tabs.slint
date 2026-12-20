@@ -1,0 +1,17 @@
+import { ToolRow } from "@ui/components/page-layout.slint";
+import { Theme } from "@ui/theme.slint";
+import { PanelTab } from "@ui/panels/tab.slint";
+
+export component MonitorTabs inherits ToolRow {
+    in property <string> section;
+    spacing: Theme.rpx(8);
+    if section == "System" : PanelTab { text: "资源概览"; target: "System"; }
+    if section == "System" : PanelTab { text: "进程"; target: "Processes"; }
+    if section == "System" : PanelTab { text: "资源告警"; target: "Alerts"; }
+    if section == "System" : PanelTab { text: "24 小时历史"; target: "CpuHistory"; }
+    if section == "Network" : PanelTab { text: "网卡"; target: "Network"; }
+    if section == "Network" : PanelTab { text: "监听端口"; target: "Ports"; }
+    if section == "Network" : PanelTab { text: "端口连接"; target: "Connections"; }
+    if section == "Network" : PanelTab { text: "24 小时历史"; target: "NetHistory"; }
+    Rectangle { horizontal-stretch: 1; }
+}

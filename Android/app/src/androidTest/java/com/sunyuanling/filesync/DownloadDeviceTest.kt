@@ -5,11 +5,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.sunyuanling.filesync.api.file.ChunkedUploader.PlannerNode
-import com.sunyuanling.filesync.core.CoreDownloader
+import org.json.JSONArray
+import org.json.JSONObject
 import com.sunyuanling.filesync.ui.screen.preview.previewPlayer
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -34,13 +32,10 @@ class DownloadDeviceTest {
         val host = base()
         val file = File.createTempFile("ranges", ".bin", inst.targetContext.cacheDir)
         try {
-            val nodes = listOf(PlannerNode("active", host), PlannerNode("other", "$host/other"),
-                PlannerNode("wrong", "$host/wrong"))
-            runBlocking {
-                withTimeout(60000) {
-                    CoreDownloader.download("$host/v1/file/download?name=test", file.path, nodes = nodes)
-                }
-            }
+            val nodes = JSONArray().put(JSONObject().put("id", "other").put("url", "$host/other"))
+                .put(JSONObject().put("id", "wrong").put("url", "$host/wrong"))
+            val task = FixtureDownload(host, file, "test", nodes)
+            try { task.awaitDone() } finally { task.close() }
             val sha = MessageDigest.getInstance("SHA-256")
             file.inputStream().use {
                 val buf = ByteArray(65536)
@@ -59,14 +54,8 @@ class DownloadDeviceTest {
         val target = File.createTempFile("existing", ".bin", inst.targetContext.cacheDir)
         try {
             target.writeText("keep")
-            val error = runCatching {
-                runBlocking {
-                    withTimeout(60000) {
-                        CoreDownloader.download("$host/v1/file/download?name=damaged", target.path,
-                            nodes = listOf(PlannerNode("active", host)))
-                    }
-                }
-            }.exceptionOrNull()
+            val task = FixtureDownload(host, target, "damaged")
+            val error = try { runCatching { task.awaitDone() }.exceptionOrNull() } finally { task.close() }
             assertTrue(error?.message.orEmpty(), error?.message?.contains("BLAKE3") == true)
             assertEquals("keep", target.readText())
         } finally { target.delete() }

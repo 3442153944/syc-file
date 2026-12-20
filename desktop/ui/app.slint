@@ -1,0 +1,104 @@
+import "@ui/fonts/NotoSansSC.ttf";
+import { Nodes, NodeEntry, NodePanel } from "@ui/components/node-switcher/index.slint";
+import { Home, Group, Entry } from "@ui/home/index.slint";
+import { Overview, Disk, Metric } from "@ui/views/dashboard/bridge.slint";
+import { LibraryBridge } from "@ui/library/bridge.slint";
+import { PanelsBridge } from "@ui/panels/bridge.slint";
+import { AboutPanel, AboutBridge } from "@ui/settings/about.slint";
+import { SettingsPanel } from "@ui/settings/index.slint";
+import { Palette } from "std-widgets.slint";
+import { Theme } from "@ui/theme.slint";
+import { AuthPage } from "@ui/auth/index.slint";
+import { TableBridge, TableSlice, TableBand } from "@ui/components/data-table.slint";
+export { Group, Entry, Nodes, NodeEntry, AboutBridge, Theme, Overview, Disk, Metric, LibraryBridge, PanelsBridge, TableBridge, TableSlice, TableBand }
+
+
+export component AppWindow inherits Window {
+    title: "私有云";
+    icon: @image-url("@ui/assets/cloud.png");
+    preferred-width: 1250 * Theme.line; preferred-height: 760 * Theme.line;
+    min-width: 360 * Theme.line;
+    min-height: 420 * Theme.line;
+    // 在尺寸确定后更新密度，避免窗口最小尺寸与子控件反向约束形成循环。
+    function resize-ui() {
+        Theme.fit(root.width, root.height);
+    }
+    changed width => { root.resize-ui(); Nodes.open(0); }
+    changed height => { root.resize-ui(); Nodes.open(0); }
+    init => { root.resize-ui(); }
+    background: Theme.bg;
+    default-font-family: "Noto Sans SC";
+    default-font-weight: 400;
+    default-font-size: Theme.rpx(14);
+    in-out property <string> server: "http://127.0.0.1:8991";
+    in-out property <string> username;
+    in-out property <string> notice;
+    in-out property <string> mode: "登录";
+    in property <bool> busy;
+    in property <bool> registration;
+    in property <bool> logged-in;
+    in property <[Group]> menus;
+    in property <string> page;
+    in property <bool> library;
+    in property <bool> quick-settings;
+    in property <string> selected-group;
+    in-out property <int> scheme: 0;
+    in property <[Entry]> account-entries;
+    in property <image> avatar;
+    in property <string> initials;
+    private property <bool> settings-open;
+    callback quit;
+    callback submit(string,string,string,string,string);
+    callback navigate(string);
+    callback logout;
+    callback change-theme(int);
+    private property <bool> captured;
+    private property <ColorScheme> system-scheme;
+    public function apply-theme() {
+        if !root.captured { root.system-scheme = Palette.color-scheme; root.captured = true; }
+        Palette.color-scheme = root.scheme == 0 ? root.system-scheme : root.scheme == 1 ? ColorScheme.light : ColorScheme.dark;
+        Theme.dark = Palette.color-scheme == ColorScheme.dark;
+    }
+    function choose(name: string) {
+        root.settings-open = false;
+        Nodes.open(0);
+        if name == "logout" { root.logout(); Nodes.refresh-current(); }
+        else if name == "settings" { root.settings-open = true; }
+        else if name == "about" { AboutBridge.open(); }
+        else if name == "nodes" { Nodes.show-at(root.width, 0); }
+        else if name == "quit" { root.quit(); }
+        else if name == "refresh" { root.navigate(root.page); }
+        else if name == "theme" { root.change-theme(mod(root.scheme + 1, 3)); }
+        else { root.navigate(name); }
+    }
+    if !root.logged-in : AuthPage {
+        server: root.server;
+        username <=> root.username;
+        mode <=> root.mode;
+        busy: root.busy;
+        status: root.notice;
+        registration: root.registration;
+        action(name) => { root.choose(name); }
+
+        submit(m,n,p,extra,a) => { root.submit(m,n,p,extra,a); }
+    }
+    if root.logged-in : Home {
+        server: root.server; username: root.username; avatar: root.avatar; initials: root.initials;
+        menus: root.menus; selected-group: root.selected-group; account-entries: root.account-entries;
+        page: root.page; library: root.library; scheme: root.scheme;
+        notice <=> root.notice;
+        action(name) => { root.choose(name); }
+    }
+    if Nodes.panel != 0 : NodePanel {
+        server: root.server;
+    }
+    if root.settings-open : SettingsPanel {
+        logged-in: root.logged-in; transfers: Overview.show-transfers;
+        quick-share: Overview.show-share; quick-settings: root.quick-settings;
+        scheme: root.scheme;
+        set-theme(value) => { root.change-theme(value); }
+        choose(name) => { root.choose(name); }
+        dismiss => { root.settings-open = false; }
+    }
+    AboutPanel {}
+}
