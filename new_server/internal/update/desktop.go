@@ -3,8 +3,6 @@ package update
 import (
 	"encoding/base64"
 	"errors"
-	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -54,64 +52,46 @@ func validateTarget(platform, arch, bundle, version, signature, name string) (in
 	if arch != "x86_64" && arch != "aarch64" && arch != "i686" {
 		return 0, errors.New("请选择安装包的目标架构")
 	}
-	ext := map[string]string{"nsis": ".exe", "deb": ".deb", "appimage": ".appimage"}[bundle]
-	if ext == "" || (platform == "windows" && bundle != "nsis") || (platform == "linux" && bundle == "nsis") {
+	ext := map[string]string{"slint-nsis": ".exe", "slint-deb": ".deb"}[bundle]
+	if ext == "" || (platform == "windows" && bundle != "slint-nsis") || (platform == "linux" && bundle != "slint-deb") {
 		return 0, errors.New("平台与安装包类型不匹配")
 	}
-	if !strings.HasSuffix(strings.ToLower(name), ext) {
+	if strings.ContainsAny(name, "/\\") || !strings.HasSuffix(strings.ToLower(name), ext) {
 		return 0, errors.New("安装包扩展名与包类型不匹配")
 	}
 	if len(signature) > 16384 {
 		return 0, errors.New("signature too large")
 	}
 	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(signature))
-	if err != nil || len(decoded) < 64 {
+	if err != nil {
 		return 0, errors.New("请上传构建产物旁的 .sig 签名文件")
+	}
+	// 发布入口只校验签名信封、预哈希算法和目标声明；安装前由原生客户端用内置公钥验签。
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(decoded), "\r\n", "\n")), "\n")
+	if len(lines) != 4 || !strings.HasPrefix(lines[0], "untrusted comment: ") ||
+		lines[2] != "trusted comment: filesync-native|"+bundle+"|"+platform+"|"+arch+"|"+version {
+		return 0, errors.New("签名声明与原生客户端发布目标不匹配")
+	}
+	sig, sigErr := base64.StdEncoding.DecodeString(lines[1])
+	global, globalErr := base64.StdEncoding.DecodeString(lines[3])
+	if sigErr != nil || globalErr != nil || len(sig) != 74 || string(sig[:2]) != "ED" || len(global) != 64 {
+		return 0, errors.New("原生客户端需要 minisign 预哈希签名")
 	}
 	return desktopVersionCode(version)
 }
 
+// 不迁移或删除旧记录。客户端查询、版本管理和包下载共用同一目标范围。
+func supportedReleases(db *gorm.DB) *gorm.DB {
+	return db.Where("(platform = ? OR (platform = ? AND bundle_type = ?) OR (platform = ? AND bundle_type = ?))",
+		"android", "windows", "slint-nsis", "linux", "slint-deb")
+}
+
 func releaseQuery(db *gorm.DB, platform, arch, bundle string) *gorm.DB {
-	q := db.Where("platform = ?", platform)
+	q := supportedReleases(db).Where("platform = ?", platform)
 	if platform != "android" {
 		q = q.Where("arch = ? AND bundle_type = ?", arch, bundle)
 	}
 	return q
-}
-
-// Tauri updater 使用原始 JSON / 204，不能包业务信封。沿用登录鉴权与设备绑定。
-func (h *APIHandler) DesktopManifest(c *gin.Context) {
-	if _, ok := requireUser(c); !ok {
-		return
-	}
-	platform, arch, bundle := c.Query("platform"), c.Query("arch"), c.Query("bundle_type")
-	if platform != "windows" && platform != "linux" {
-		c.JSON(400, gin.H{"error": "不支持的平台"})
-		return
-	}
-	current, err := desktopVersionCode(c.Query("version"))
-	if err != nil {
-		c.JSON(400, gin.H{"error": err.Error()})
-		return
-	}
-	var rel model.AppRelease
-	err = releaseQuery(h.db, platform, arch, bundle).Where("enabled = ? AND version_code > ?", true, current).Order("version_code desc").First(&rel).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		c.Status(http.StatusNoContent)
-		return
-	}
-	if err != nil {
-		c.JSON(500, gin.H{"error": "查询更新失败"})
-		return
-	}
-	// 客户端始终把下载 URL 绑定到它当前配置的入口（含反代前缀/端口）。
-	c.JSON(200, gin.H{
-		"version": rel.VersionName, "notes": rel.Notes,
-		"signature": rel.Signature, "pub_date": rel.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
-		"release_id": rel.ID,
-		"mandatory":  rel.Mandatory || (rel.MinVersionCode > 0 && current < rel.MinVersionCode),
-		"url":        fmt.Sprintf("https://%s/v1/update/package/%d", c.Request.Host, rel.ID),
-	})
 }
 
 func (h *APIHandler) DownloadPackage(c *gin.Context) {
@@ -119,7 +99,7 @@ func (h *APIHandler) DownloadPackage(c *gin.Context) {
 		return
 	}
 	var rel model.AppRelease
-	if err := h.db.Where("id = ? AND enabled = ?", c.Param("id"), true).First(&rel).Error; err != nil {
+	if err := supportedReleases(h.db).Where("id = ? AND enabled = ?", c.Param("id"), true).First(&rel).Error; err != nil {
 		c.Status(404)
 		return
 	}

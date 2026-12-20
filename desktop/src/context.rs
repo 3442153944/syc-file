@@ -6,6 +6,7 @@ use sys_core::client_core::api::client::ApiClient;
 struct State {
     generation: u64,
     username: String,
+    avatar_path: Option<String>,
     api: Option<ApiClient>,
 }
 
@@ -62,12 +63,24 @@ impl Context {
             .clone()
             .ok_or_else(|| "请先登录".to_string())
     }
-    pub fn login(&self, api: ApiClient, username: String) {
+    pub fn avatar_path(&self) -> Option<String> {
+        self.state.read().unwrap().avatar_path.clone()
+    }
+    // 修改资料不切换账号，保留正在运行的连接与传输任务。
+    pub fn update_profile(&self, generation: u64, username: String, avatar: Option<String>) -> bool {
+        let mut state = self.state.write().unwrap();
+        if state.generation != generation || state.api.is_none() { return false; }
+        state.username = username;
+        state.avatar_path = avatar;
+        true
+    }
+    pub fn login(&self, api: ApiClient, username: String, avatar_path: Option<String>) {
         let mut state = self.state.write().unwrap();
         *state = State {
             generation: state.generation + 1,
             api: Some(api),
             username,
+            avatar_path,
         };
     }
     /// 只替换新请求的入口。代次属于账号会话，切中转节点不应使正在执行的传输失效。

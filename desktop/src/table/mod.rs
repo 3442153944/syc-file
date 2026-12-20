@@ -1,173 +1,231 @@
-//! Slint 软件后端仅创建可见行列控件，滚动、裁剪与命中坐标由 yl_table_core 计算。
-//! GPU 宿主可把同一份 Grid 交给 paint_gpu，不经 CPU 回读整帧。
-//! 软件路径不等价于原生 WGPU 渲染，不能据此推断 GPU 性能。
-use crate::{AppWindow, TableBand, TableBridge, TableSlice};
-use slint::{ComponentHandle, Model, ModelRc, SharedString};
-use sys_core::yl_table_core::{Grid, TableRenderer};
+//! Slint 保存业务模型和输入状态，图形设备及栅格化完全交给表格线程。
+mod icons;
+mod worker;
+mod timing;
+mod resize;
 
-const ROW_HEIGHT: u32 = 42;
-const DEFAULT_WIDTH: u32 = 144;
+pub(crate) use icons::{ICON_EDGE, file_icons};
+
+use crate::{AppWindow, TableBridge, TableFrame, TableRequest};
+use slint::{ComponentHandle, Model, ModelExt, ModelRc, SharedString, VecModel};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use sys_core::yl_table_core::PixelInput;
 
 type Row = ModelRc<SharedString>;
+type Data = Arc<Vec<Vec<String>>>;
+struct Snapshot {
+    data: Data,
+    slots: RefCell<Vec<Option<(usize, Row)>>>,
+}
+
+// 行模型引用快照中的一行，横向滚动时仅按需创建可见单元格字符串。
+struct Cells(Data, usize, Vec<OnceCell<SharedString>>);
+impl Model for Cells {
+    type Data = SharedString;
+    fn row_count(&self) -> usize {
+        self.0[self.1].len()
+    }
+    fn row_data(&self, index: usize) -> Option<SharedString> {
+        let text = self.0[self.1].get(index)?;
+        Some(
+            self.2[index]
+                .get_or_init(|| SharedString::from(text.as_str()))
+                .clone(),
+        )
+    }
+    fn model_tracker(&self) -> &dyn slint::ModelTracker {
+        &()
+    }
+}
+impl Model for Snapshot {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    type Data = Row;
+    fn row_count(&self) -> usize {
+        self.data.len()
+    }
+    fn row_data(&self, index: usize) -> Option<Row> {
+        let row = self.data.get(index)?;
+        let mut slots = self.slots.borrow_mut();
+        let position = index % slots.len();
+        if let Some((id, cached)) = &slots[position] {
+            if *id == index {
+                return Some(cached.clone());
+            }
+        }
+        let cells = ModelRc::new(Cells(
+            self.data.clone(),
+            index,
+            vec![OnceCell::new(); row.len()],
+        ));
+        slots[position] = Some((index, cells.clone()));
+        Some(cells)
+    }
+    fn model_tracker(&self) -> &dyn slint::ModelTracker {
+        &()
+    }
+}
 
 /// 移动业务快照，只在 Slint 访问可见行时构造对应的行模型。
 pub fn rows(data: Vec<Vec<String>>) -> ModelRc<Row> {
-    type Data = std::rc::Rc<Vec<Vec<String>>>;
-    struct Snapshot(Data);
-
-    // 行模型引用快照中的一行，横向滚动时仅按需创建可见单元格字符串。
-    struct Cells(Data, usize);
-    impl Model for Cells {
-        type Data = SharedString;
-        fn row_count(&self) -> usize {
-            self.0[self.1].len()
-        }
-        fn row_data(&self, index: usize) -> Option<SharedString> {
-            self.0[self.1]
-                .get(index)
-                .map(|s| SharedString::from(s.as_str()))
-        }
-        fn model_tracker(&self) -> &dyn slint::ModelTracker {
-            &()
-        }
-    }
-    impl Model for Snapshot {
-        type Data = Row;
-        fn row_count(&self) -> usize {
-            self.0.len()
-        }
-        fn row_data(&self, index: usize) -> Option<Row> {
-            self.0.get(index)?;
-            Some(ModelRc::new(Cells(self.0.clone(), index)))
-        }
-        fn model_tracker(&self) -> &dyn slint::ModelTracker {
-            &()
-        }
-    }
-    ModelRc::new(Snapshot(std::rc::Rc::new(data)))
+    ModelRc::new(Snapshot {
+        slots: RefCell::new(vec![None; data.len().min(128)]),
+        data: Arc::new(data),
+    })
 }
 
-struct Layout {
-    count: u32,
-    widths: Vec<u32>,
-    grid: Grid,
+// Slint 控件持有自己的输出槽，线程只传递编号，窗口关闭后不保留数据快照。
+struct Surface {
+    id: u64,
+    frame: VecModel<TableFrame>,
+    source: RefCell<Option<TableRequest>>,
+    page_icons: RefCell<icons::Page>,
+    generation: Cell<u64>,
+    layout: RefCell<Option<resize::Layout>>,
+    sizes: RefCell<resize::Sizes>,
+    details: RefCell<Option<worker::Details>>,
 }
 
-impl Layout {
-    fn new(count: u32, widths: Vec<u32>) -> Option<Self> {
-        let mut grid = Grid::new(
-            count.checked_add(1)?,
-            widths.len().try_into().ok()?,
-            DEFAULT_WIDTH,
-            ROW_HEIGHT,
-        )
-        .ok()?;
-        let column_widths: std::collections::BTreeMap<_, _> = widths.iter().enumerate().collect();
-        grid.set_layout(
-            &serde_json::json!({
-                "stickyHeader": true,
-                "columnWidths": column_widths,
-            })
-            .to_string(),
-            1.0,
-        )
-        .ok()?;
-        Some(Self {
-            count,
-            widths,
-            grid,
-        })
+thread_local! {
+    static SURFACES: RefCell<HashMap<u64, Weak<Surface>>> = RefCell::new(HashMap::new());
+}
+
+impl Model for Surface {
+    type Data = TableFrame;
+    fn row_count(&self) -> usize {
+        1
+    }
+    fn row_data(&self, index: usize) -> Option<TableFrame> {
+        self.frame.row_data(index)
+    }
+    fn model_tracker(&self) -> &dyn slint::ModelTracker {
+        self.frame.model_tracker()
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl Surface {
+    fn open() -> ModelRc<TableFrame> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let surface = Rc::new(Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            frame: VecModel::from(vec![TableFrame::default()]),
+            source: RefCell::new(None),
+            page_icons: RefCell::default(),
+            generation: Cell::new(0),
+            layout: RefCell::default(),
+            sizes: RefCell::default(),
+            details: RefCell::default(),
+        });
+        SURFACES.with_borrow_mut(|all| {
+            all.retain(|_, w| w.strong_count() != 0);
+            all.insert(surface.id, Rc::downgrade(&surface));
+        });
+        ModelRc::from(surface)
     }
 
-    fn visible(&mut self, w: u32, h: u32, x: u32, y: u32) -> TableSlice {
-        self.grid.scroll_to(x, y, w, h);
-        let size = self.grid.extent();
-        let origin = self.grid.origin();
-        let start = self.grid.hit(0, ROW_HEIGHT);
-        let end = self.grid.hit(w - 1, h - 1);
-        let mut columns = Vec::new();
-        for col in start[1]..=end[1] {
-            let rect = self.grid.cell_box(0, col);
-            columns.push(TableBand {
-                index: col as i32,
-                offset: rect[0],
-                size: rect[2],
-            });
+    fn submit(&self, request: TableRequest, queue: &worker::Queue, force: bool) {
+        let previous = self.source.replace(Some(request.clone()));
+        if !force && previous.as_ref() == Some(&request) {
+            return;
         }
-        let mut rows = Vec::new();
-        for row in start[0].max(1)..=end[0] {
-            let rect = self.grid.cell_box(row, 0);
-            rows.push(TableBand {
-                index: row as i32 - 1,
-                offset: rect[1],
-                size: rect[3],
-            });
+        // 文件列表整批替换图标模型，滚轮、悬停和选中事件只共享这份不可变快照。
+        if previous.as_ref().is_none_or(|prev| prev.icons != request.icons) {
+            self.page_icons.replace(icons::Page::from_model(&request.icons));
         }
-        TableSlice {
-            cols: ModelRc::new(slint::VecModel::from(columns)),
-            bands: ModelRc::new(slint::VecModel::from(rows)),
-            max_x: size[0].saturating_sub(w) as f32,
-            max_y: size[1].saturating_sub(h) as f32,
-            left: origin[0] as f32,
-            top: origin[1] as f32,
-            row_height: ROW_HEIGHT as i32,
+        // 同页进度更新沿用上一帧，直至新像素到达。换页或清空数据时才清除画面。
+        let changed_page = previous.as_ref().is_none_or(|prev| prev.key != request.key
+            || !prev.columns.iter().eq(request.columns.iter()));
+        if previous.as_ref().is_none_or(|prev| !prev.columns.iter().eq(request.columns.iter())) {
+            self.sizes.replace(Default::default());
+        } else if changed_page || previous.as_ref().is_some_and(|prev| prev.rows.row_count() != request.rows.row_count()) {
+            self.sizes.borrow_mut().reset_rows();
         }
+        if changed_page || previous.as_ref().is_some_and(|prev| prev.rows != request.rows) {
+            self.generation.set(self.generation.get().wrapping_add(1));
+            // 只有本次传输的槽位在进度更新时保持稳定。管理列表重排后不可点击旧行。
+            if changed_page || request.rows.row_count() == 0 || !request.key.as_str().starts_with("active:") {
+                self.details.take();
+                self.frame.set_row_data(0, TableFrame::default());
+            }
+        }
+        if request.w < 1 || request.h < 1 || request.columns.row_count() == 0 {
+            return;
+        }
+        let rows = match request.rows.as_any().downcast_ref::<Snapshot>() {
+            Some(snapshot) => snapshot.data.clone(),
+            None if request.rows.row_count() == 0 => Arc::default(),
+            None => {
+                self.frame.set_row_data(
+                    0,
+                    TableFrame {
+                        error: "请使用 table::rows 创建表格快照".into(),
+                        ..Default::default()
+                    },
+                );
+                return;
+            }
+        };
+        queue.push(worker::Job::new(
+            self.id,
+            self.generation.get(),
+            request,
+            rows,
+            self.page_icons.borrow().clone(),
+            &self.sizes.borrow(),
+        ));
     }
+}
+
+fn publish(id: u64, generation: u64, mut frame: TableFrame, input: PixelInput, details: Option<worker::Details>) -> bool {
+    let surface = SURFACES.with_borrow(|all| all.get(&id).and_then(Weak::upgrade));
+    if let Some(surface) = surface.filter(|s| s.generation.get() == generation) {
+        surface.layout_frame(input, &mut frame);
+        surface.details.replace(details);
+        surface.frame.set_row_data(0, frame);
+        return true;
+    }
+    false
+}
+
+#[cfg(test)]
+pub(crate) fn latest_frame() -> Option<TableFrame> {
+    SURFACES.with_borrow(|all| {
+        all.values()
+            .filter_map(Weak::upgrade)
+            .max_by_key(|surface| surface.id)?
+            .frame
+            .row_data(0)
+    })
 }
 
 pub fn install(app: &AppWindow) {
-    // 在同一表格连续滚动时复用轴索引。交替绘制不同页面时按各自参数重新定位。
-    let cached = std::cell::RefCell::new(None::<Layout>);
-    app.global::<TableBridge>()
-        .on_window_slice(move |rows, cols, widths, w, h, x, y| {
-            if cols <= 0 || cols > 16384 || rows < 0 || w < 1 || h <= ROW_HEIGHT as i32 {
-                return TableSlice::default();
-            }
-            let mut remaining = w as u32;
-            let widths: Vec<_> = (0..cols)
-                .map(|c| {
-                    let mut width = widths
-                        .row_data(c as usize)
-                        .unwrap_or(DEFAULT_WIDTH as i32)
-                        .clamp(36, 16384) as u32;
-                    if c == cols - 1 {
-                        width = width.max(remaining.min(16384));
-                    }
-                    remaining = remaining.saturating_sub(width);
-                    width
-                })
-                .collect();
-            let mut cache = cached.borrow_mut();
-            if !cache
-                .as_ref()
-                .is_some_and(|v| v.count == rows as u32 && v.widths == widths)
-            {
-                *cache = Layout::new(rows as u32, widths);
-            }
-            cache
-                .as_mut()
-                .map(|v| v.visible(w as u32, h as u32, x.max(0) as u32, y.max(0) as u32))
-                .unwrap_or_default()
-        });
-}
-
-/// 供具备共享纹理能力的宿主调用。传入已应用视口、滚动和选区的 Grid，
-/// 第 0 行为表头，数据行索引从 0 开始。设备和呈现时机由 GPU 宿主管理。
-#[allow(dead_code)]
-pub fn paint_gpu(grid: &Grid, renderer: &mut TableRenderer, headers: &Row, data: &ModelRc<Row>) {
-    let result = grid.paint(renderer, |r, c| {
-        let cell = if r == 0 {
-            headers.row_data(c as usize)
-        } else {
-            data.row_data((r - 1) as usize)
-                .and_then(|row| row.row_data(c as usize))
-        };
-        Ok::<_, std::convert::Infallible>(cell.unwrap_or_default().to_string())
+    let queue = Rc::new(worker::Queue::start());
+    let bridge = app.global::<TableBridge>();
+    bridge.on_open(Surface::open);
+    bridge.on_detail(|model, x, y| {
+        let _ = model.row_data_tracked(0);
+        model.as_any().downcast_ref::<Surface>().and_then(|surface| {
+            let details = surface.details.borrow();
+            let details = details.as_ref()?;
+            let (row, col) = surface.layout.borrow().as_ref()?.overflow_hit(&details.pairs, x, y)?;
+            let line = if row == 0 { &details.headers } else { details.rows.get(row - 1)? };
+            Some(SharedString::from(line.get(col)?.as_str()))
+        }).unwrap_or_default()
     });
-    match result {
-        Ok(()) => (),
-        Err(never) => match never {},
-    }
+    resize::install(&bridge, queue.clone());
+    bridge.on_submit(move |model, request| {
+        if let Some(surface) = model.as_any().downcast_ref::<Surface>() {
+            surface.submit(request, &queue, false);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -175,25 +233,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn million_rows_use_visible_bands_and_reach_the_tail() {
-        let mut layout = Layout::new(1_000_000, vec![180, 100, 160]).unwrap();
-        let frame = layout.visible(250, 420, 181, 18);
-        assert_eq!(frame.cols.row_data(0).unwrap().index, 1);
-        assert_eq!(frame.bands.row_data(0).unwrap().offset, 24);
-        assert_eq!(frame.bands.row_count(), 10);
-        let end = layout.visible(250, 420, u32::MAX, u32::MAX);
-        assert_eq!(
-            end.bands.row_data(end.bands.row_count() - 1).unwrap().index,
-            999_999
-        );
-        assert_eq!(end.left, 190.);
+    fn visible_rows_reuse_models_and_eviction_keeps_existing_references_valid() {
+        let data = rows((0..130).map(|i| vec![i.to_string()]).collect());
+        let first = data.row_data(0).unwrap();
+        assert_eq!(first, data.row_data(0).unwrap());
+        let recycled = data.row_data(128).unwrap();
+        assert_eq!(recycled.row_data(0).unwrap().as_str(), "128");
+        assert_eq!(first.row_data(0).unwrap().as_str(), "0");
+        assert!(data.row_data(130).is_none());
     }
 
     #[test]
-    fn empty_table_keeps_headers() {
-        let mut layout = Layout::new(0, vec![100]).unwrap();
-        let frame = layout.visible(100, 150, 0, 0);
-        assert_eq!(frame.bands.row_count(), 0);
-        assert_eq!(frame.cols.row_count(), 1);
+    fn snapshot_is_shared_with_worker() {
+        let rows = rows(vec![vec!["测试".into()]]);
+        let snapshot = rows.as_any().downcast_ref::<Snapshot>().unwrap();
+        let data = snapshot.data.clone();
+        assert!(Arc::ptr_eq(&data, &snapshot.data));
+        assert_eq!(data[0][0], "测试");
     }
 }

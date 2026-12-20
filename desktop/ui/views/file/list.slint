@@ -1,14 +1,13 @@
-import { ToolRow } from "@ui/components/page-layout.slint";
 import { Theme } from "@ui/theme.slint";
 import { LibraryAction } from "@ui/library/action.slint";
 import { YlButtonStyle } from "@ui/components/yl-button.slint";
 
-export component FileActions inherits ToolRow {
-    spacing: Theme.rpx(6);
+export component FileActions inherits HorizontalLayout {
+    in property <bool> personal;
+    horizontal-stretch: 0;
+    spacing: Theme.rpx(8);
+    LibraryAction { text: root.personal ? "返回上传管理" : "返回磁盘"; command: "disks"; }
+    LibraryAction { text: "上一级"; command: "up"; }
     LibraryAction { text: "新建文件夹"; command: "mkdir"; }
     LibraryAction { text: "上传文件"; command: "upload"; variant: YlButtonStyle.primary; }
-    LibraryAction { text: "下载"; command: "download"; requires-selection: true; }
-    LibraryAction { text: "分享"; command: "create"; requires-selection: true; }
-    LibraryAction { text: "删除"; command: "delete"; requires-selection: true; }
-    Rectangle { horizontal-stretch: 1; }
 }

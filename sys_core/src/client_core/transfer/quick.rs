@@ -33,11 +33,10 @@ pub(crate) async fn probe(
     if !trusted(nodes, url) {
         return Err("分享入口不属于当前服务器".into());
     }
-    let mut response = http
+    let mut response = crate::client_core::api::debug::send(http
         .get(url)
         .timeout(Duration::from_secs(15))
-        .header("Range", "bytes=0-0")
-        .send()
+        .header("Range", "bytes=0-0"))
         .await
         .map_err(|_| "分享入口连接失败")?;
     let headers = response.headers();

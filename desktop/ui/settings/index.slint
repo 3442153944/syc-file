@@ -3,6 +3,19 @@ import { Icons } from "@ui/assets/icons.slint";
 import { ComboBox } from "std-widgets.slint";
 import { Theme } from "@ui/theme.slint";
 import { AboutBridge } from "@ui/settings/about.slint";
+import { HotkeyBridge, HotkeySettings } from "@ui/settings/hotkey.slint";
+
+// 资源管理器集成为当前 Windows 用户独立开关，应用启动时不会自动安装。
+export global ShellMenu {
+    in property <bool> supported;
+    in property <bool> elevated;
+    in property <string> restart-status;
+    callback restart-admin();
+    in property <bool> registered;
+    in property <string> status;
+    callback toggle();
+    callback refresh();
+}
 
 component SettingsRow inherits HorizontalLayout {
     in property <string> name;
@@ -33,6 +46,7 @@ export component SettingsPanel inherits Rectangle {
     // 以窗口短边和可读字号控制弹窗比例，窄窗口优先为操作按钮保留空间。
     private property <length> unit: clamp(min(root.width / 92, root.height / 52), Theme.rpx(14), Theme.rpx(20));
     changed show-quick => { if !root.show-quick && root.tab == 1 { root.tab = 0; } }
+    changed tab => { if root.tab == 1 && ShellMenu.supported { ShellMenu.refresh(); } }
     background: Theme.scrim;
     TouchArea { clicked => { root.dismiss(); } }
     panel := Rectangle {
@@ -90,11 +104,6 @@ export component SettingsPanel inherits Rectangle {
                         current-index: root.scheme;
                         selected(value) => { root.set-theme(self.current-index); }
                     }
-                    if panel.width > root.unit * 35 : Text {
-                        text: "跟随系统时由操作系统切换深浅色";
-                        color: Theme.muted; font-size: root.unit * 0.86;
-                        vertical-alignment: center;
-                    }
                 }
                 if root.tab == 0 : SettingsRow {
                     name: "工具";
@@ -102,14 +111,41 @@ export component SettingsPanel inherits Rectangle {
                     if root.logged-in : YlButton { text: panel.width < root.unit * 32 ? "日志" : "日志窗口"; clicked => { root.choose("LogViewer"); } }
                     YlButton { text: "退出程序"; variant: YlButtonStyle.danger; clicked => { root.choose("quit"); } }
                 }
+                if root.tab == 0 && ShellMenu.supported : SettingsRow {
+                    name: "运行权限";
+                    YlButton {
+                        text: ShellMenu.elevated ? "当前为管理员模式" : "以管理员身份重启";
+                        enabled: !ShellMenu.elevated;
+                        clicked => { ShellMenu.restart-admin(); }
+                    }
+                }
+                if root.tab == 0 && ShellMenu.restart-status != "" : Text {
+                    text: ShellMenu.restart-status;
+                    wrap: word-wrap;
+                    color: Theme.warning;
+                }
                 if root.tab == 1 && root.logged-in && root.quick-settings : SettingsRow {
                     name: "链接有效期";
                     YlButton { text: "快传设置"; clicked => { root.choose("QuickShareSettings"); } }
                 }
+                if root.tab == 1 && root.logged-in && root.quick-share && HotkeyBridge.supported : HotkeySettings {}
                 if root.tab == 1 && root.logged-in && (root.quick-share || root.transfers) : SettingsRow {
                     name: "文件快传";
                     if root.quick-share : YlButton { text: "快速分享"; clicked => { root.choose("QuickPaste"); } }
                     if root.transfers : YlButton { text: "传输列表"; clicked => { root.choose("TransferList"); } }
+                }
+                if root.tab == 1 && root.quick-share && ShellMenu.supported : SettingsRow {
+                    name: "资源管理器";
+                    YlButton {
+                        text: ShellMenu.registered ? "取消右键快传" : "启用右键快传";
+                        clicked => { ShellMenu.toggle(); }
+                    }
+                }
+                if root.tab == 1 && root.quick-share && ShellMenu.supported && ShellMenu.status != "" : Text {
+                    text: ShellMenu.status;
+                    color: Theme.muted;
+                    font-size: Theme.rpx(12);
+                    wrap: word-wrap;
                 }
                 // 登录前也允许切换节点，确保当前入口不可用时有恢复路径。
                 if root.tab == 2 : SettingsRow {
@@ -119,6 +155,10 @@ export component SettingsPanel inherits Rectangle {
                 if root.tab == 3 : SettingsRow {
                     name: "版本";
                     Text { text: "私有云  v" + AboutBridge.version; color: Theme.text; vertical-alignment: center; }
+                }
+                if root.tab == 3 : SettingsRow {
+                    name: "备案";
+                    YlButton { text: AboutBridge.filing-number; variant: YlButtonStyle.link; clicked => { AboutBridge.filing(); } }
                 }
                 if root.tab == 3 : SettingsRow {
                     name: "更新";

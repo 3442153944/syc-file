@@ -6,14 +6,15 @@ import {useMessage, useDialog} from 'naive-ui'
 import {uploadFile} from '../../api/file/fileApi'
 import {publishRelease, listReleases, updateRelease, deleteRelease} from '../../api/update/updateApi'
 import type {AppRelease} from '../../api/update/updateTypes'
-import {desktopVersionCode, inferDesktopArtifact, type ReleasePlatform} from '@/utils/releaseTarget'
+import {desktopVersionCode, inferDesktopArtifact, releaseSignature, type ReleasePlatform} from '@/utils/releaseTarget'
 
 const message = useMessage()
 const dialog = useDialog()
 const inTauri = isTauri()
 const platform = ref<ReleasePlatform>('android')
 const arch = ref('x86_64')
-const bundleType = ref('nsis')
+const bundleType = ref('slint-nsis')
+const originalName = ref('')
 const signature = ref('')
 const remoteKey = 'filesync.release.remoteDir'
 const pickerKey = 'filesync.release.pickerDir'
@@ -33,15 +34,15 @@ const uploaded = ref<{storage_path: string; file_name: string; file_size: number
 const webFileInput = ref<HTMLInputElement | null>(null)
 const webSigInput = ref<HTMLInputElement | null>(null)
 const platformOptions = [{label:'Android', value:'android'}, {label:'Windows', value:'windows'}, {label:'Linux', value:'linux'}]
-const archOptions = [{label:'x64 / amd64', value:'x86_64'}, {label:'ARM64', value:'aarch64'}, {label:'x86（32位）', value:'i686'}]
-const bundleOptions = computed(() => platform.value === 'windows' ? [{label:'安装程序 (.exe)',value:'nsis'}]
-  : [{label:'Debian / Ubuntu (.deb)',value:'deb'}, {label:'AppImage',value:'appimage'}])
-const extensions = computed(() => platform.value === 'android' ? ['apk'] : platform.value === 'windows' ? ['exe'] : ['deb','AppImage'])
+const extensions = computed(() => platform.value === 'android' ? ['apk'] : platform.value === 'windows' ? ['exe'] : ['deb'])
 const busy = computed(() => uploading.value || publishing.value)
 const form = ref({version_code:null as number | null, version_name:'', notes:'', mandatory:false, min_version_code:0})
 watch(platform, value => {
   uploaded.value = null; signature.value = ''
-  bundleType.value = value === 'linux' ? 'deb' : 'nsis'
+  originalName.value = ''
+  bundleType.value = value === 'linux' ? 'slint-deb' : 'slint-nsis'
+  form.value.version_name = ''
+  form.value.version_code = null
 })
 watch(() => form.value.version_name, name => {
   const code = desktopVersionCode(name)
@@ -70,7 +71,7 @@ async function onWebFile(event: Event) {
   const file = files.find(f => !f.name.endsWith('.sig'))
   const sig = files.find(f => f.name.endsWith('.sig'))
   if (sig && sig.size > 16384) { message.error('签名文件过大，请选择配套 .sig'); input.value = ''; return }
-  signature.value = sig ? (await sig.text()).trim() : ''
+  signature.value = sig ? await sig.text() : ''
   if (file) await doUpload(file, file.name)
   input.value = ''
 }
@@ -94,13 +95,17 @@ async function doUpload(entry: string | File, name: string) {
   try {
     if (platform.value !== 'android') {
       const inferred = inferDesktopArtifact(name)
-      if (!inferred.bundle || (platform.value === 'windows' && inferred.bundle !== 'nsis') || (platform.value === 'linux' && inferred.bundle === 'nsis')) throw new Error('安装包与所选平台不匹配')
+      if (!inferred || platform.value !== (inferred.bundle === 'slint-nsis' ? 'windows' : 'linux')) {
+        throw new Error('请选择匹配平台的 filesync-native 安装包，不支持旧版桌面包')
+      }
+      if (signature.value) signature.value = releaseSignature(signature.value, name, platform.value)
       bundleType.value = inferred.bundle
-      if (inferred.arch) arch.value = inferred.arch
-      if (inferred.version) form.value.version_name = inferred.version
+      arch.value = inferred.arch
+      form.value.version_name = inferred.version
     } else if (!name.toLowerCase().endsWith('.apk')) throw new Error('Android 请选择 APK')
     const destination = remoteDir.value.trim()
     const res = await uploadFile(entry, destination, () => {}, 'timestamp')
+    originalName.value = name
     rememberDir(remoteKey, destination)
     uploaded.value = {storage_path:res.storage_path, file_name:res.file_name, file_size:res.file_size, file_hash:res.file_hash}
     message.success('安装包已上传')
@@ -116,9 +121,16 @@ async function doPublish() {
     message.warning('桌面包需要配套签名，版本名与安装包自带版本一致（x.y.z）'); return
   }
   if (platform.value !== 'android') {
-    const artifact = inferDesktopArtifact(uploaded.value.file_name)
-    if (artifact.version && artifact.version !== form.value.version_name.trim()) {
-      message.warning(`安装包版本为 ${artifact.version}，请使用相同版本发布，或重新构建目标版本的安装包`)
+    const artifact = inferDesktopArtifact(originalName.value)
+    if (!artifact || artifact.version !== form.value.version_name.trim()
+        || artifact.arch !== arch.value || artifact.bundle !== bundleType.value) {
+      message.warning('当前安装包与发布目标不匹配，请重新选择')
+      return
+    }
+    try {
+      signature.value = releaseSignature(signature.value, originalName.value, platform.value)
+    } catch (error) {
+      message.error(String(error))
       return
     }
   }
@@ -144,7 +156,12 @@ const loading = ref(false)
 const filter = ref('')
 async function refresh() {
   loading.value = true
-  try { releases.value = (await listReleases(filter.value)).list || [] }
+  try {
+    const list = (await listReleases(filter.value)).list || []
+    releases.value = list.filter(r => r.platform === 'android'
+      || (r.platform === 'windows' && r.bundle_type === 'slint-nsis')
+      || (r.platform === 'linux' && r.bundle_type === 'slint-deb'))
+  }
   catch (e: any) { message.error(e?.message || String(e)) }
   finally { loading.value = false }
 }
@@ -169,8 +186,8 @@ onMounted(refresh)
     <n-card title="发布新版本">
       <n-form label-placement="left" label-width="110">
         <n-form-item label="平台"><n-select v-model:value="platform" :options="platformOptions" :disabled="busy" /></n-form-item>
-        <n-form-item v-if="platform !== 'android'" label="目标架构"><n-select v-model:value="arch" :options="archOptions" :disabled="busy" /></n-form-item>
-        <n-form-item v-if="platform !== 'android'" label="安装包类型"><n-select v-model:value="bundleType" :options="bundleOptions" :disabled="busy || !!uploaded" /></n-form-item>
+        <n-form-item v-if="platform !== 'android'" label="目标架构"><n-text>{{ uploaded ? arch : '按新版安装包文件名识别' }}</n-text></n-form-item>
+        <n-form-item v-if="platform !== 'android'" label="安装包类型"><n-text>{{ bundleType }}</n-text></n-form-item>
         <n-form-item label="存放目录"><n-input v-model:value="remoteDir" placeholder="服务器上已存在且允许访问的目录" :disabled="busy" /></n-form-item>
         <n-form-item label="安装包">
           <n-space vertical>
@@ -186,7 +203,7 @@ onMounted(refresh)
             <input v-if="!inTauri" ref="webSigInput" type="file" accept=".sig" style="display:none" @change="onWebSignature" />
           </n-space>
         </n-form-item>
-        <n-form-item label="版本名"><n-input v-model:value="form.version_name" placeholder="如 0.1.1，与安装包版本一致" :disabled="busy" /></n-form-item>
+        <n-form-item label="版本名"><n-input v-model:value="form.version_name" placeholder="如 0.1.1，与安装包版本一致" :disabled="busy || platform !== 'android'" /></n-form-item>
         <n-form-item label="版本号">
           <n-input-number v-model:value="form.version_code" :min="1" :precision="0" :disabled="busy || platform !== 'android'" />
           <n-text depth="3" style="margin-left:8px">自动生成；Android 应与 APK 内的 versionCode 一致</n-text>

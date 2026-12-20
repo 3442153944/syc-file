@@ -1,0 +1,39 @@
+import { AuthForm } from "@ui/auth/components/form.slint";
+import { AuthField } from "@ui/auth/components/field.slint";
+
+export component InitWizard inherits AuthForm {
+    title: "初始化";
+    clear-fields => { password.reset(); confirmation.reset(); code.reset(); }
+    confirm => {
+        if password.text != confirmation.text {
+            root.validation = "两次输入的密码不一致";
+            confirmation.focus();
+            return;
+        }
+        root.send(password.text, code.text);
+    }
+
+    code := AuthField {
+        label: "初始化码"; hint: "请输入初始化码";
+        secret: true; enabled: !root.busy;
+        accepted => { account.focus(); }
+    }
+    Rectangle { vertical-stretch: 22; }
+    account := AuthField {
+        label: "超级管理员用户名"; hint: "请输入用户名";
+        text <=> root.username; enabled: !root.busy;
+        accepted => { password.focus(); }
+    }
+    Rectangle { vertical-stretch: 22; }
+    password := AuthField {
+        label: "密码"; hint: "请输入密码";
+        secret: true; enabled: !root.busy;
+        accepted => { confirmation.focus(); }
+    }
+    Rectangle { vertical-stretch: 22; }
+    confirmation := AuthField {
+        label: "确认密码"; hint: "请再次输入密码";
+        secret: true; enabled: !root.busy;
+        accepted => { root.confirm(); }
+    }
+}

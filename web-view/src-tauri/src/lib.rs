@@ -9,7 +9,6 @@ mod commands;
 mod catalog_download;
 mod config;
 mod device;
-mod desktop_update;
 mod hotkey_codec;
 mod logger;
 mod net;
@@ -65,7 +64,6 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
@@ -80,7 +78,6 @@ pub fn run() {
         .manage(shared_config.clone())
         .manage(sync_engine::init_sync_engine())
         .manage(clipboard_state.clone())
-        .manage(desktop_update::init())
         .manage(mesh_proxy_commands::MeshProxyState::default())
         .setup(move |app| {
             // Windows 资源管理器右键菜单：启动时幂等安装/刷新（HKCU，无需管理员）。
@@ -180,7 +177,6 @@ pub fn run() {
             let id = event.id().as_ref().to_string();
             match id.as_str() {
                 "open_logs" => app_shell::log_window::open_log_window(app),
-                "about_app" | "check_update" => desktop_update::open_update_window(app),
                 "net_settings" => app_shell::window::open_network_settings(app),
                 "net_probe" => {
                     tauri::async_runtime::spawn(async {
@@ -362,13 +358,7 @@ pub fn run() {
             commands::update::publish_app_release,
             commands::update::update_app_release,
             commands::update::delete_app_release,
-            commands::update::check_app_update,
-            desktop_update::desktop_update_status,
-            desktop_update::desktop_check_update,
-            desktop_update::desktop_download_update,
-            desktop_update::desktop_install_update,
-            desktop_update::read_update_signature,
-            desktop_update::take_pending_desktop_update,
+            commands::update::read_update_signature,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

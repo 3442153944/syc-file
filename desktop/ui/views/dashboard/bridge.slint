@@ -1,5 +1,5 @@
 export struct Metric { label: string, value: string, hint: string, }
-export struct Disk { name: string, caption: string, percentage: float, }
+export struct Disk { name: string, caption: string, percentage: float, usage: string, }
 export global Overview {
     in property <bool> show-share;
     in property <bool> show-upload;
@@ -16,5 +16,10 @@ export global Overview {
     in-out property <string> memory: "—";
     in property <string> cores;
     in property <string> memory-size;
+    in-out property <[float]> cpu-trend;
+    in-out property <[float]> memory-trend;
+    in-out property <bool> sampling;
+    in-out property <int> revision;
+    callback sample();
     in-out property <string> state;
 }

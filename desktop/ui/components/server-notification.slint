@@ -1,0 +1,65 @@
+import { Theme, Card } from "@ui/theme.slint";
+import { Icons } from "@ui/assets/icons.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+
+// 系统告警独立于普通操作反馈，后台刷新和快传进度不会覆盖它。
+export component ServerNotification inherits Card {
+    private property <string> heading;
+    private property <string> body;
+    private property <string> level;
+    private property <color> tint: root.level == "warning" ? Theme.warning
+        : root.level == "error" ? Theme.danger : root.level == "success" ? Theme.primary : Theme.cpu-chart;
+    visible: root.heading != "";
+    height: max(Theme.rpx(74), detail.preferred-height + Theme.rpx(52));
+    drop-shadow-color: Theme.shadow;
+    drop-shadow-blur: Theme.rpx(16);
+    public function present(title: string, message: string, severity: string) {
+        root.heading = title;
+        root.body = message;
+        root.level = severity;
+        timeout.stop();
+        if !area.has-hover { timeout.start(); }
+    }
+    public function dismiss() {
+        timeout.stop();
+        root.heading = "";
+        root.body = "";
+    }
+    timeout := Timer {
+        interval: 6000ms;
+        running: false;
+        triggered => { root.dismiss(); }
+    }
+    area := TouchArea {
+        changed has-hover => {
+            if self.has-hover { timeout.stop(); }
+            else if root.visible { timeout.start(); }
+        }
+        Image {
+            x: Theme.rpx(14); y: Theme.rpx(14);
+            width: Theme.rpx(18); height: self.width;
+            source: root.level == "warning" ? @image-url("@ui/assets/fa/ExclamationTriangle.svg")
+                : root.level == "error" ? @image-url("@ui/assets/fa/TimesCircle.svg")
+                : root.level == "success" ? Icons.done : @image-url("@ui/assets/fa/InfoCircle.svg");
+            colorize: root.tint; image-fit: contain;
+        }
+        Text {
+            x: Theme.rpx(42); y: Theme.rpx(10);
+            width: parent.width - self.x - Theme.rpx(42); height: Theme.rpx(26);
+            text: root.heading; color: root.tint; font-weight: 600;
+            vertical-alignment: center; overflow: elide;
+        }
+        YlButton {
+            x: parent.width - self.width - Theme.rpx(6); y: Theme.rpx(6);
+            width: Theme.rpx(30); height: self.width;
+            variant: YlButtonStyle.icon-only; icon: Icons.close; description: "关闭通知";
+            clicked => { root.dismiss(); }
+        }
+        detail := Text {
+            x: Theme.rpx(42); y: Theme.rpx(38);
+            width: parent.width - self.x - Theme.rpx(14);
+            height: self.preferred-height;
+            text: root.body; color: Theme.text; wrap: word-wrap;
+        }
+    }
+}

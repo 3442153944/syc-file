@@ -1,6 +1,6 @@
-import "@ui/fonts/NotoSansSC.ttf";
 import { Nodes, NodeEntry, NodePanel } from "@ui/components/node-switcher/index.slint";
 import { Home, Group, Entry } from "@ui/home/index.slint";
+import { ServerNotification } from "@ui/components/server-notification.slint";
 import { Overview, Disk, Metric } from "@ui/views/dashboard/bridge.slint";
 import { LibraryBridge } from "@ui/library/bridge.slint";
 import { PanelsBridge } from "@ui/panels/bridge.slint";
@@ -8,9 +8,24 @@ import { AboutPanel, AboutBridge } from "@ui/settings/about.slint";
 import { SettingsPanel } from "@ui/settings/index.slint";
 import { Palette } from "std-widgets.slint";
 import { Theme } from "@ui/theme.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
 import { AuthPage } from "@ui/auth/index.slint";
-import { TableBridge, TableSlice, TableBand } from "@ui/components/data-table.slint";
-export { Group, Entry, Nodes, NodeEntry, AboutBridge, Theme, Overview, Disk, Metric, LibraryBridge, PanelsBridge, TableBridge, TableSlice, TableBand }
+import { FilePreview, PreviewBridge } from "@ui/views/file/preview.slint";
+import { TableBridge, TableFrame, TableRequest } from "@ui/components/data-table.slint";
+export { ShellMenu } from "@ui/settings/index.slint";
+export { LoginPrefs } from "@ui/auth/login.slint";
+export { ProfileBridge } from "@ui/views/person/personal-center.slint";
+export { QuickWindow } from "@ui/views/share/quick-window.slint";
+export { QuickBridge, QuickTask } from "@ui/views/share/quick-paste.slint";
+export { LogWindow, LogEntry } from "@ui/views/logs/log-window.slint";
+export { Branding } from "@ui/components/app-logo.slint";
+export { HotkeyBridge } from "@ui/settings/hotkey.slint";
+export { ReleaseBridge } from "@ui/views/update/release.slint";
+export { UpdateWindow } from "@ui/views/update/window.slint";
+export { SpacesBridge } from "@ui/views/file/spaces.slint";
+export { PlotBridge, PlotPoint } from "@ui/views/monitor/plot-bridge.slint";
+export { SystemBridge, Volume, ProcessLayer } from "@ui/views/monitor/system-bridge.slint";
+export { Group, Entry, Nodes, NodeEntry, AboutBridge, Theme, Overview, Disk, Metric, LibraryBridge, PanelsBridge, TableBridge, TableFrame, TableRequest, PreviewBridge }
 
 
 export component AppWindow inherits Window {
@@ -27,7 +42,6 @@ export component AppWindow inherits Window {
     changed height => { root.resize-ui(); Nodes.open(0); }
     init => { root.resize-ui(); }
     background: Theme.bg;
-    default-font-family: "Noto Sans SC";
     default-font-weight: 400;
     default-font-size: Theme.rpx(14);
     in-out property <string> server: "http://127.0.0.1:8991";
@@ -37,21 +51,30 @@ export component AppWindow inherits Window {
     in property <bool> busy;
     in property <bool> registration;
     in property <bool> logged-in;
+    changed logged-in => { if !root.logged-in { server-note.dismiss(); } }
+    public function server-notification(title: string, message: string, severity: string) {
+        if root.logged-in { server-note.present(title, message, severity); }
+    }
+    in property <bool> update-required;
+    callback show-update();
     in property <[Group]> menus;
     in property <string> page;
     in property <bool> library;
     in property <bool> quick-settings;
-    in property <string> selected-group;
+    in property <int> selected-group: -1;
     in-out property <int> scheme: 0;
     in property <[Entry]> account-entries;
     in property <image> avatar;
     in property <string> initials;
     private property <bool> settings-open;
     callback quit;
+    callback show-logs();
+    callback show-quick();
     callback submit(string,string,string,string,string);
     callback navigate(string);
     callback logout;
     callback change-theme(int);
+    callback paste-files() -> bool;
     private property <bool> captured;
     private property <ColorScheme> system-scheme;
     public function apply-theme() {
@@ -67,38 +90,98 @@ export component AppWindow inherits Window {
         else if name == "about" { AboutBridge.open(); }
         else if name == "nodes" { Nodes.show-at(root.width, 0); }
         else if name == "quit" { root.quit(); }
+        else if name == "LogViewer" { root.show-logs(); }
+        else if name == "quick-window" { root.show-quick(); }
         else if name == "refresh" { root.navigate(root.page); }
         else if name == "theme" { root.change-theme(mod(root.scheme + 1, 3)); }
         else { root.navigate(name); }
     }
-    if !root.logged-in : AuthPage {
-        server: root.server;
-        username <=> root.username;
-        mode <=> root.mode;
-        busy: root.busy;
-        status: root.notice;
-        registration: root.registration;
-        action(name) => { root.choose(name); }
+    // 页面装入后即使尚未点过按钮，也能在主窗口粘贴。输入控件先处理自己的快捷键。
+    private property <bool> modal: root.settings-open || (Nodes.panel != 0 && !Nodes.hover-open) || AboutBridge.showing || PreviewBridge.showing;
+    in property <bool> dragging-files;
+    out property <bool> can-share-files: root.logged-in && !root.update-required && Overview.show-share && !root.modal
+        && PanelsBridge.confirm == "" && (!root.library || LibraryBridge.prompt == "");
+    changed page => { if root.logged-in && !root.modal { workspace.focus(); } }
+    changed modal => { if root.logged-in && !root.modal { workspace.focus(); } }
+    workspace := FocusScope {
+        width: root.width;
+        height: root.height;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if !root.can-share-files || event.repeat || event.modifiers.alt || event.modifiers.meta {
+                return reject;
+            }
+            let paste = event.modifiers.control && !event.modifiers.shift
+                && (event.text == "v" || event.text == "V");
+            let insert = event.modifiers.shift && !event.modifiers.control && event.text == Key.Insert;
+            if (paste || insert) && root.paste-files() { return accept; }
+            return reject;
+        }
+        if !root.logged-in : AuthPage {
+            server: root.server;
+            username <=> root.username;
+            mode <=> root.mode;
+            busy: root.busy;
+            status: root.notice;
+            registration: root.registration;
+            action(name) => { root.choose(name); }
 
-        submit(m,n,p,extra,a) => { root.submit(m,n,p,extra,a); }
+            submit(m,n,p,extra,a) => { root.submit(m,n,p,extra,a); }
+        }
+        if root.logged-in : Home {
+            server: root.server; username: root.username; avatar: root.avatar; initials: root.initials;
+            menus: root.menus; selected-group: root.selected-group; account-entries: root.account-entries;
+            page: root.page; library: root.library; scheme: root.scheme;
+            notice <=> root.notice;
+            action(name) => { root.choose(name); }
+        }
+        if Nodes.panel != 0 : NodePanel {
+            server: root.server;
+        }
+        if root.settings-open : SettingsPanel {
+            logged-in: root.logged-in; transfers: Overview.show-transfers;
+            quick-share: Overview.show-share; quick-settings: root.quick-settings;
+            scheme: root.scheme;
+            set-theme(value) => { root.change-theme(value); }
+            choose(name) => { root.choose(name); }
+            dismiss => { root.settings-open = false; }
+        }
+        AboutPanel {}
+        if PreviewBridge.showing : FilePreview {}
+        // 强制更新仍可管理既有传输，避免暂停任务与安装条件互相阻塞。
+        if root.update-required && root.page != "TransferList" : Rectangle {
+            background: Theme.scrim;
+            TouchArea { clicked => { root.show-update(); } }
+            YlButton {
+                text: "查看客户端更新";
+                width: Theme.rpx(180);
+                variant: YlButtonStyle.primary;
+                clicked => { root.show-update(); }
+            }
+        }
+        if root.dragging-files && root.can-share-files : Rectangle {
+            background: Theme.scrim;
+            Rectangle {
+                width: min(parent.width * 0.9, Theme.rpx(320));
+                height: Theme.rpx(92);
+                border-radius: Theme.rpx(10);
+                border-width: Theme.rpx(2);
+                border-color: Theme.primary;
+                background: Theme.surface;
+                Text {
+                    text: "松开鼠标，立即上传并创建快传链接";
+                    color: Theme.primary;
+                    font-size: Theme.rpx(16);
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+            }
+        }
     }
-    if root.logged-in : Home {
-        server: root.server; username: root.username; avatar: root.avatar; initials: root.initials;
-        menus: root.menus; selected-group: root.selected-group; account-entries: root.account-entries;
-        page: root.page; library: root.library; scheme: root.scheme;
-        notice <=> root.notice;
-        action(name) => { root.choose(name); }
+    server-note := ServerNotification {
+        width: min(root.width - Theme.rpx(24), Theme.rpx(360));
+        x: root.width - self.width - Theme.rpx(12);
+        y: Theme.rpx(72);
     }
-    if Nodes.panel != 0 : NodePanel {
-        server: root.server;
-    }
-    if root.settings-open : SettingsPanel {
-        logged-in: root.logged-in; transfers: Overview.show-transfers;
-        quick-share: Overview.show-share; quick-settings: root.quick-settings;
-        scheme: root.scheme;
-        set-theme(value) => { root.change-theme(value); }
-        choose(name) => { root.choose(name); }
-        dismiss => { root.settings-open = false; }
-    }
-    AboutPanel {}
 }

@@ -1,5 +1,6 @@
 //! 手动下载。探测、调度、断点、校验、发布和回执均由客户端核心持有。
 use super::{Progress, Task};
+use crate::client_core::api::debug::DebugRequest;
 use crate::client_core::{Endpoint, Result};
 use crate::upload_planner::{self as planner, Planner, PlannerInput, PlannerNodeConfig, Report};
 use futures_util::{stream::FuturesUnordered, StreamExt};
@@ -61,7 +62,7 @@ impl Session<'_> {
             .range(&self.task.base, 0, 0)?
             .header("X-Download-Init", "1")
             .timeout(Duration::from_secs(20))
-            .send()
+            .send_logged()
             .await
             .map_err(|_| "下载探测失败")?;
         let history = r
@@ -97,7 +98,7 @@ impl Session<'_> {
                 "session_id":self.id,"event":event,"size":size,"hash":hash
             }))
             .timeout(Duration::from_secs(if event == "verify" { 300 } else { 8 }))
-            .send()
+            .send_logged()
             .await
             .map_err(|_| "下载回执连接失败")?;
         match r.status().as_u16() {
@@ -106,8 +107,11 @@ impl Session<'_> {
             200 => {}
             code => return Err(format!("下载确认失败 HTTP {code}")),
         }
-        let v: Value =
-            serde_json::from_slice(&bounded(r, 65536).await?).map_err(|_| "回执格式错误")?;
+        let body = bounded(r, 65536).await?;
+        if let Ok(text) = std::str::from_utf8(&body) {
+            crate::client_core::api::debug::log_text("下载回执", text);
+        }
+        let v: Value = serde_json::from_slice(&body).map_err(|_| "回执格式错误")?;
         if v["code"] != 200 {
             return Err("下载确认被拒绝".into());
         }
@@ -119,13 +123,17 @@ impl Session<'_> {
             .client
             .get(Endpoint::new(base)?.url("ping")?)
             .timeout(Duration::from_secs(4))
-            .send()
+            .send_logged()
             .await
             .map_err(|_| "探测失败")?;
         if r.status() != 200 {
             return Err("节点不可用".into());
         }
-        let v: Value = serde_json::from_slice(&bounded(r, 65536).await?).map_err(|_| "探测失败")?;
+        let body = bounded(r, 65536).await?;
+        if let Ok(text) = std::str::from_utf8(&body) {
+            crate::client_core::api::debug::log_text("下载节点探测", text);
+        }
+        let v: Value = serde_json::from_slice(&body).map_err(|_| "探测失败")?;
         v["data"]["node"]
             .as_str()
             .filter(|s| !s.trim().is_empty() && *s != "unknown")
@@ -146,7 +154,7 @@ impl Session<'_> {
             let r = self
                 .auth(req)
                 .timeout(Duration::from_secs(6))
-                .send()
+                .send_logged()
                 .await
                 .map_err(|_| "测速失败")?;
             if r.status() != 200
@@ -194,7 +202,7 @@ impl Session<'_> {
                 let r = match self
                     .range(&c.url, c.offset, end)?
                     .timeout(Duration::from_millis(c.timeout_ms))
-                    .send()
+                    .send_logged()
                     .await
                 {
                     Ok(r) => r,

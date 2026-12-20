@@ -263,6 +263,7 @@ impl Geometry {
                     child.data[r as usize][c as usize].clone(),
                     false,
                     bounds,
+                    &|_, _, _| None,
                 );
             });
         }

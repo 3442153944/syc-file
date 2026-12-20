@@ -1,12 +1,110 @@
-import { ToolRow } from "@ui/components/page-layout.slint";
-import { Theme } from "@ui/theme.slint";
-import { LibraryAction } from "@ui/library/action.slint";
-import { YlButtonStyle } from "@ui/components/yl-button.slint";
+import { ListView } from "std-widgets.slint";
+import { Theme, Card } from "@ui/theme.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { YlTag } from "@ui/components/yl-tag.slint";
+import { YlProgress } from "@ui/components/yl-progress.slint";
 
-export component QuickPasteActions inherits ToolRow {
-    spacing: Theme.rpx(8);
-    LibraryAction { text: "粘贴快传"; command: "paste"; variant: YlButtonStyle.primary; }
-    LibraryAction { text: "选择文件快传"; command: "quick"; }
-    LibraryAction { text: "复制链接"; command: "quick-copy"; requires-selection: true; }
-    Rectangle { horizontal-stretch: 1; }
+export struct QuickTask {
+    id: int, name: string, status: string, detail: string, link: string,
+    error: string, percent: float, running: bool, paused: bool,
+}
+
+export global QuickBridge {
+    in property <[QuickTask]> tasks;
+    in property <int> active;
+    callback command(int, string);
+}
+
+component TaskCard inherits Rectangle {
+    in property <QuickTask> task;
+    private property <bool> ongoing: task.running || task.paused;
+    height: content.preferred-height + Theme.rpx(10);
+    Card {
+        y: 0; height: parent.height - Theme.rpx(10);
+        content := VerticalLayout {
+            padding: Theme.rpx(12);
+            spacing: Theme.rpx(8);
+            HorizontalLayout {
+                spacing: Theme.rpx(12);
+                Text {
+                    text: root.task.name; overflow: elide; color: Theme.text;
+                    vertical-alignment: center; horizontal-stretch: 1; min-width: 0;
+                }
+                YlTag {
+                    text: root.task.status;
+                    ink: root.task.status == "完成" ? Theme.primary : root.task.error != "" ? Theme.danger
+                        : root.task.paused ? Theme.warning : root.task.running ? Theme.cpu-chart : Theme.muted;
+                }
+            }
+            if root.ongoing : YlProgress { height: Theme.rpx(8); usage: false; percent: root.task.percent; }
+            Text { text: root.task.detail; color: Theme.muted; font-size: Theme.rpx(12); wrap: word-wrap; }
+            if root.task.error != "" : Text { text: root.task.error; color: Theme.danger; wrap: char-wrap; }
+            if root.task.link != "" : Text { text: root.task.link; color: Theme.text; font-size: Theme.rpx(12); wrap: char-wrap; }
+            if root.ongoing || root.task.link != "" : HorizontalLayout {
+                alignment: start; spacing: Theme.rpx(8);
+                if root.ongoing : YlButton {
+                    height: Theme.rpx(28); text: root.task.paused ? "继续" : "暂停";
+                    clicked => { QuickBridge.command(root.task.id, root.task.paused ? "resume" : "pause"); }
+                }
+                if root.ongoing : YlButton {
+                    height: Theme.rpx(28); text: "取消";
+                    clicked => { QuickBridge.command(root.task.id, "cancel"); }
+                }
+                if root.task.link != "" : YlButton {
+                    height: Theme.rpx(28); text: "复制链接";
+                    clicked => { QuickBridge.command(root.task.id, "copy"); }
+                }
+            }
+        }
+    }
+}
+
+export component QuickPaste inherits Rectangle {
+    in property <bool> compact;
+    in property <bool> dragging;
+    background: Theme.surface;
+    VerticalLayout {
+        padding: Theme.rpx(root.compact ? 12 : 16);
+        spacing: Theme.rpx(10);
+        target := Rectangle {
+            height: Theme.rpx(root.compact ? 48 : 64);
+            background: root.dragging || drop.has-hover ? Theme.soft : Theme.surface;
+            // Slint 的虚线数组只接受长度字面量，路径的宽高随容器缩放。
+            Path {
+                width: parent.width; height: parent.height;
+                stroke: root.dragging || drop.has-hover ? Theme.primary : Theme.muted.transparentize(0.60);
+                stroke-width: Theme.rpx(2); stroke-dash-array: [6px, 4px];
+                MoveTo { x: 0; y: 0; }
+                LineTo { x: target.width / Theme.line; y: 0; }
+                LineTo { x: target.width / Theme.line; y: target.height / Theme.line; }
+                LineTo { x: 0; y: target.height / Theme.line; }
+                Close {}
+            }
+            Text {
+                text: root.dragging ? "松开立即快传" : "选择文件  /  拖入文件  /  Ctrl+V";
+                color: Theme.text; font-weight: 600;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+            drop := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { QuickBridge.command(-1, "pick"); } }
+        }
+        HorizontalLayout {
+            height: Theme.rpx(28);
+            Text {
+                text: "快传任务（" + QuickBridge.active + " 个进行中）";
+                color: Theme.text; vertical-alignment: center; horizontal-stretch: 1;
+            }
+            YlButton {
+                variant: YlButtonStyle.link; text: "清除已结束"; enabled: QuickBridge.tasks.length > QuickBridge.active;
+                clicked => { QuickBridge.command(-1, "clear"); }
+            }
+        }
+        if QuickBridge.tasks.length == 0 : Text {
+            text: "暂无快传任务"; color: Theme.muted; font-size: Theme.rpx(12);
+            vertical-alignment: top; vertical-stretch: 1;
+        }
+        if QuickBridge.tasks.length > 0 : ListView {
+            vertical-stretch: 1;
+            for item in QuickBridge.tasks : TaskCard { task: item; }
+        }
+    }
 }

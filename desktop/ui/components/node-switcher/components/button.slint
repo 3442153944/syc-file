@@ -11,7 +11,7 @@ export component NodeButton inherits YlButton {
     width: Theme.rpx(compact ? 122 : 170);
     description: "选择服务器节点";
     clicked => { root.show(); }
-    function show() {
+    public function show() {
         Nodes.show-at(root.absolute-position.x + root.width,
             root.absolute-position.y + root.height + Theme.rpx(6));
     }

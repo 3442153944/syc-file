@@ -1,23 +1,99 @@
-import { ToolRow } from "@ui/components/page-layout.slint";
-import { YlButton } from "@ui/components/yl-button.slint";
-import { Theme } from "@ui/theme.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { Theme, Card } from "@ui/theme.slint";
 import { PanelsBridge as B } from "@ui/panels/bridge.slint";
-import { LineEdit } from "std-widgets.slint";
+import { RouteFields } from "@ui/views/admin/route-fields.slint";
+import { CheckBox, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 
-// 切换新建状态时清空共用草稿，避免把选中用户的编辑内容带入新表单。
-export component ToggleCreateUser inherits YlButton {
-    text: B.creating ? "取消新建" : "新建用户";
-    enabled: !B.busy;
-    clicked => { B.creating = !B.creating; B.draft = ""; B.second = ""; B.confirm = ""; }
+export component AdminButtons inherits HorizontalLayout {
+    horizontal-stretch: 0;
+    spacing: Theme.rpx(8);
+    for title in (B.current == "RouteManage" ? ["新增路由"]
+        : B.current == "GuestManage" ? ["新建访客"] : ["新建用户", "新建访客"]) : YlButton {
+        text: title;
+        enabled: !B.busy && B.editor == "" && (B.current != "RouteManage" || B.super-user);
+        clicked => { B.edit-admin(title, -1); }
+    }
 }
 
-export component CreateUser inherits ToolRow {
+component AccountFields inherits VerticalLayout {
+    spacing: Theme.rpx(10);
+    if B.editor == "新建用户" : LineEdit { placeholder-text: "用户名"; text <=> B.draft; }
+    if B.editor == "新建用户" : LineEdit { placeholder-text: "初始密码"; input-type: password; text <=> B.second; }
+    LineEdit { placeholder-text: B.editor == "修改邮箱" ? "邮箱" : "邮箱（可选）"; text <=> B.email; }
+    if B.editor == "新建用户" : ComboBox {
+        model: B.super-user ? ["用户", "管理员"] : ["用户"];
+        current-index <=> B.user-level;
+    }
+}
+
+component GuestFields inherits VerticalLayout {
     spacing: Theme.rpx(8);
-    LineEdit { min-width: Theme.rpx(148); placeholder-text: "用户名"; text <=> B.draft; enabled: !B.busy && B.confirm == ""; }
-    LineEdit { min-width: Theme.rpx(148); placeholder-text: "初始密码"; input-type: password; text <=> B.second; enabled: !B.busy && B.confirm == ""; }
-    YlButton {
-        text: "创建普通用户";
-        enabled: !B.busy && B.confirm == "" && B.draft != "" && B.second != "";
-        clicked => { B.confirm = "创建普通用户"; }
+    HorizontalLayout {
+        spacing: Theme.rpx(8);
+        Text { text: "有效期（小时）"; color: Theme.text; vertical-alignment: center; }
+        LineEdit { text <=> B.hours; input-type: number; }
+    }
+    Text { text: "授权页面"; color: Theme.text; }
+    for title[i] in B.guest-pages : CheckBox {
+        text: title + "  ·  " + B.guest-codes[i];
+        checked: B.grants[i];
+        enabled: !B.busy;
+        toggled => { B.set-grant(i, self.checked); }
+    }
+}
+
+// 表单内滚动，固定保留保存与取消入口。访客密码由服务端生成，仅本次弹窗展示。
+export component AdminDialog inherits Rectangle {
+    background: Theme.scrim;
+    TouchArea { scroll-event(e) => { return accept; } }
+    box := Card {
+        width: min(root.width * 0.94, Theme.rpx(490));
+        height: min(root.height * 0.94, fields.preferred-height + footer.preferred-height + Theme.rpx(92));
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        VerticalLayout {
+            padding: Theme.rpx(18);
+            spacing: Theme.rpx(12);
+            Text { text: B.editor; color: Theme.text; font-size: Theme.rpx(18); font-weight: 600; height: Theme.rpx(28); }
+            form := ScrollView {
+                vertical-stretch: 1;
+                horizontal-scrollbar-policy: always-off;
+                content-width: self.visible-width;
+                content-height: fields.preferred-height;
+                fields := VerticalLayout {
+                    width: form.visible-width;
+                    height: self.preferred-height;
+                    spacing: Theme.rpx(8);
+                    if B.editor == "新建用户" || B.editor == "修改邮箱" : AccountFields {}
+                    if B.editor == "新建访客" : GuestFields {}
+                    if B.editor == "访客账号" : VerticalLayout {
+                        spacing: Theme.rpx(8);
+                        Text { text: "账号"; color: Theme.muted; }
+                        LineEdit { text: B.draft; read-only: true; }
+                        Text { text: "密码"; color: Theme.muted; }
+                        LineEdit { text: B.second; read-only: true; }
+                    }
+                    if B.editor == "新增路由" || B.editor == "编辑路由" : RouteFields {}
+                }
+            }
+            footer := VerticalLayout {
+                spacing: Theme.rpx(8);
+                if B.editor-error != "" : Text { text: B.editor-error; color: Theme.danger; wrap: char-wrap; }
+                HorizontalLayout {
+                    spacing: Theme.rpx(8);
+                    Rectangle { horizontal-stretch: 1; }
+                    YlButton {
+                        text: B.editor == "访客账号" ? "我已保存" : "取消";
+                        enabled: !B.busy;
+                        clicked => { B.edit-admin("", -1); }
+                    }
+                    if B.editor != "访客账号" : YlButton {
+                        text: "保存"; variant: YlButtonStyle.primary;
+                        loading: B.busy;
+                        clicked => { B.save-admin(); }
+                    }
+                }
+            }
+        }
     }
 }

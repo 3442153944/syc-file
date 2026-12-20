@@ -3,7 +3,7 @@
 // reqwest 直发，避免 webview fetch 的 CORS / localStorage 陈旧 token 导致 401）；Web 走 http.ts fetch。
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { httpGet, httpPost, httpPut, httpDelete } from '../http'
-import type { AppRelease, PublishParams, ReleaseListData, CheckResult } from './updateTypes'
+import type { AppRelease, PublishParams, ReleaseListData } from './updateTypes'
 
 /** 发布新版本（仅 admin）。APK 须已上传落在允许盘内，file_path 用上传返回的 storage_path。 */
 export async function publishRelease(params: PublishParams): Promise<AppRelease> {
@@ -36,10 +36,4 @@ export async function deleteRelease(id: number): Promise<void> {
     return
   }
   await httpDelete(`/update/releases/${id}`)
-}
-
-/** 检查更新（任意登录用户）。 */
-export async function checkUpdate(versionCode: number, platform = 'android'): Promise<CheckResult> {
-  if (isTauri()) return invoke<CheckResult>('check_app_update', { platform, versionCode })
-  return httpGet<CheckResult>('/update/check', { platform, version_code: String(versionCode) })
 }

@@ -1,0 +1,40 @@
+import { QuickPaste } from "@ui/views/share/quick-paste.slint";
+import { YlMessage } from "@ui/components/yl-message.slint";
+import { Theme } from "@ui/theme.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+
+export component QuickWindow inherits Window {
+    title: "私有云 · 快速分享";
+    icon: @image-url("@ui/assets/cloud.png");
+    always-on-top: true;
+    preferred-width: Theme.rpx(424);
+    preferred-height: Theme.rpx(396);
+    min-width: Theme.rpx(352);
+    min-height: Theme.rpx(222);
+    default-font-size: Theme.rpx(14);
+    background: Theme.bg;
+    in property <bool> dragging-files;
+    in-out property <string> status;
+    callback action(string);
+    init => { keys.focus(); }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if !e.repeat && ((e.modifiers.control && (e.text == "v" || e.text == "V"))
+                || (e.modifiers.shift && e.text == Key.Insert)) {
+                root.action("paste");
+                return accept;
+            }
+            return reject;
+        }
+        VerticalLayout {
+            QuickPaste { compact: true; dragging: root.dragging-files; vertical-stretch: 1; }
+            HorizontalLayout {
+                height: Theme.rpx(40); padding-left: Theme.rpx(12); padding-right: Theme.rpx(12);
+                YlButton { text: "粘贴文件"; variant: YlButtonStyle.link; clicked => { root.action("paste"); } }
+                Rectangle { horizontal-stretch: 1; }
+                YlButton { text: "打开主窗口"; variant: YlButtonStyle.link; clicked => { root.action("tasks"); } }
+            }
+        }
+        if root.status != "" : YlMessage { available: root.width; message <=> root.status; }
+    }
+}

@@ -1,0 +1,45 @@
+import { Theme } from "@ui/theme.slint";
+
+// 命中区固定在表格边缘。只有滑块变宽，滚动范围和表格视口都不随悬停改变。
+export component TableScrollbar inherits Rectangle {
+    in property <bool> horizontal;
+    in property <length> viewport;
+    in property <float> limit;
+    in property <float> offset;
+    callback scroll-to(float);
+    callback wheel(PointerScrollEvent) -> EventResult;
+
+    private property <length> pixel: 1phx;
+    private property <length> track: root.horizontal ? root.width : root.height;
+    private property <length> thumb: min(track, max(Theme.rpx(26),
+        track * (viewport / max(pixel, viewport + limit * pixel))));
+    private property <length> start: (track - thumb) * clamp(offset / max(1, limit), 0, 1);
+    private property <length> thickness: Theme.rpx(area.pressed ? 9 : area.has-hover ? 7 : 3);
+    animate thickness { duration: 100ms; easing: ease-out; }
+
+    Rectangle {
+        x: root.horizontal ? root.start : parent.width - self.width - Theme.rpx(2);
+        y: root.horizontal ? parent.height - self.height - Theme.rpx(2) : root.start;
+        width: root.horizontal ? root.thumb : root.thickness;
+        height: root.horizontal ? root.thickness : root.thumb;
+        border-radius: root.thickness / 2;
+        background: area.pressed ? Theme.primary
+            : area.has-hover ? Theme.muted : Theme.muted.transparentize(0.53);
+    }
+    area := TouchArea {
+        property <length> anchor;
+        property <length> cursor: root.horizontal ? self.mouse-x : self.mouse-y;
+        function drag() {
+            root.scroll-to(clamp((self.cursor - self.anchor) / max(root.pixel, root.track - root.thumb), 0, 1) * root.limit);
+        }
+        pointer-event(ev) => {
+            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                self.anchor = self.cursor >= root.start && self.cursor <= root.start + root.thumb
+                    ? self.cursor - root.start : root.thumb / 2;
+                self.drag();
+            }
+        }
+        moved => { if self.pressed { self.drag(); } }
+        scroll-event(e) => { return root.wheel(e); }
+    }
+}

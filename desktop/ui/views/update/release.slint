@@ -1,0 +1,100 @@
+import { Theme } from "@ui/theme.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { YlProgress } from "@ui/components/yl-progress.slint";
+import { ToolRow } from "@ui/components/page-layout.slint";
+import { CheckBox, LineEdit } from "std-widgets.slint";
+import { PanelsBridge as B } from "@ui/panels/bridge.slint";
+
+// 文件路径、签名内容和上传凭据由 Rust 持有，界面只显示文件名和构建目标。
+export global ReleaseBridge {
+    in-out property <bool> admin;
+    in-out property <bool> editing;
+    in-out property <bool> busy;
+    in-out property <bool> uploaded;
+    in-out property <bool> signed;
+    in-out property <string> package-name;
+    in-out property <string> target;
+    in-out property <string> destination: "D:/更新包";
+    in-out property <string> version;
+    in-out property <string> code;
+    in-out property <string> minimum: "0";
+    in-out property <string> notes;
+    in-out property <bool> mandatory;
+    in-out property <float> progress;
+    in-out property <string> prompt;
+    in-out property <string> status;
+    callback action(string);
+}
+
+export component ReleaseForm inherits VerticalLayout {
+    spacing: Theme.rpx(8);
+    min-width: 0;
+    private property <bool> android: B.platform == "android";
+    private property <bool> unlocked: !ReleaseBridge.busy && ReleaseBridge.prompt == "";
+    ToolRow {
+        Text { text: "安装包目录"; color: Theme.muted; vertical-alignment: center; }
+        LineEdit {
+            min-width: Theme.rpx(150); horizontal-stretch: 1;
+            text <=> ReleaseBridge.destination;
+            enabled: root.unlocked && !ReleaseBridge.uploaded;
+        }
+        YlButton {
+            text: "选择安装包";
+            enabled: root.unlocked && !ReleaseBridge.uploaded;
+            clicked => { ReleaseBridge.action("package"); }
+        }
+        if !root.android : YlButton {
+            text: ReleaseBridge.signed ? "更换签名" : "选择签名";
+            enabled: root.unlocked && ReleaseBridge.package-name != "" && !ReleaseBridge.uploaded;
+            clicked => { ReleaseBridge.action("signature"); }
+        }
+    }
+    if ReleaseBridge.package-name != "" : Text {
+        text: ReleaseBridge.package-name + "  ·  " + ReleaseBridge.target
+                + (root.android ? "" : ReleaseBridge.signed ? "  ·  已选签名" : "  ·  缺少签名");
+        color: Theme.text; wrap: char-wrap;
+    }
+    ToolRow {
+        Text { text: "版本名"; color: Theme.muted; vertical-alignment: center; }
+        LineEdit {
+            text <=> ReleaseBridge.version; placeholder-text: "x.y.z";
+            width: Theme.rpx(120); enabled: root.unlocked && root.android;
+        }
+        Text { text: "版本号"; color: Theme.muted; vertical-alignment: center; }
+        LineEdit { text <=> ReleaseBridge.code; width: Theme.rpx(112); enabled: root.unlocked && root.android; }
+        Text { text: "最低版本号"; color: Theme.muted; vertical-alignment: center; }
+        LineEdit { text <=> ReleaseBridge.minimum; width: Theme.rpx(110); enabled: root.unlocked; }
+        CheckBox { text: "强制更新"; checked <=> ReleaseBridge.mandatory; enabled: root.unlocked; }
+    }
+    ToolRow {
+        LineEdit {
+            text <=> ReleaseBridge.notes; placeholder-text: "更新说明";
+            min-width: Theme.rpx(120); horizontal-stretch: 1; enabled: root.unlocked;
+        }
+        YlButton {
+            variant: YlButtonStyle.primary;
+            text: ReleaseBridge.uploaded ? "发布版本" : "上传安装包";
+            enabled: root.unlocked && !B.busy && ReleaseBridge.package-name != ""
+                && (root.android || ReleaseBridge.signed);
+            clicked => { ReleaseBridge.action(ReleaseBridge.uploaded ? "review" : "upload"); }
+        }
+        YlButton {
+            text: "取消"; enabled: root.unlocked;
+            clicked => { ReleaseBridge.action("discard"); }
+        }
+    }
+    if ReleaseBridge.busy && !ReleaseBridge.uploaded : YlProgress {
+        percent: ReleaseBridge.progress; indicator: true;
+    }
+    if ReleaseBridge.prompt != "" : VerticalLayout {
+        Text { text: ReleaseBridge.prompt; color: Theme.warning; wrap: char-wrap; }
+        ToolRow {
+            YlButton { text: "返回编辑"; enabled: !ReleaseBridge.busy; clicked => { ReleaseBridge.action("back"); } }
+            YlButton {
+                text: "确认发布"; variant: YlButtonStyle.primary;
+                enabled: !ReleaseBridge.busy && !B.busy;
+                clicked => { ReleaseBridge.action("publish"); }
+            }
+        }
+    }
+}

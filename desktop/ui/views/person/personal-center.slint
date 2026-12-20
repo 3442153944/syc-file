@@ -1,12 +1,90 @@
-import { ToolRow } from "@ui/components/page-layout.slint";
-import { Theme } from "@ui/theme.slint";
-import { PanelTab } from "@ui/panels/tab.slint";
+import { ScrollView, LineEdit } from "std-widgets.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { Icons } from "@ui/assets/icons.slint";
+import { Theme, Card } from "@ui/theme.slint";
+import { HotkeyBridge, HotkeySettings } from "@ui/settings/hotkey.slint";
+import { ProfileCard } from "@ui/views/person/profile-card.slint";
+import { SecurityCard } from "@ui/views/person/change-password.slint";
+import { ProfileBridge as P } from "@ui/views/person/bridge.slint";
+export { ProfileBridge } from "@ui/views/person/bridge.slint";
 
-export component PersonalTabs inherits ToolRow {
-    spacing: Theme.rpx(8);
-    PanelTab { text: "登录设备"; target: "PersonalCenter"; }
-    PanelTab { text: "编辑资料"; target: "EditProfile"; }
-    PanelTab { text: "修改密码"; target: "ChangePassword"; }
-    PanelTab { text: "快传设置"; target: "QuickShareSettings"; }
-    Rectangle { horizontal-stretch: 1; }
+component QuickSettings inherits Card {
+    border-color: P.quick-first ? Theme.primary : Theme.border;
+    height: content.preferred-height;
+    content := VerticalLayout {
+        padding: Theme.rpx(18); spacing: Theme.rpx(12);
+        Text { text: "快传设置"; font-size: Theme.rpx(16); color: Theme.text; font-weight: 600; }
+        Text { text: "默认链接有效期"; color: Theme.muted; font-size: Theme.rpx(13); }
+        HorizontalLayout {
+            spacing: Theme.rpx(10);
+            LineEdit {
+                text <=> P.minutes; input-type: number; enabled: !P.busy;
+                min-width: 0; horizontal-stretch: 1; accessible-label: "有效期（分钟）";
+            }
+            Text { text: "分钟"; vertical-alignment: center; color: Theme.muted; }
+            YlButton {
+                text: "保存"; variant: YlButtonStyle.primary;
+                enabled: !P.busy && P.minutes != "" && !HotkeyBridge.busy;
+                clicked => { P.action("save-minutes"); }
+            }
+        }
+        if HotkeyBridge.supported : VerticalLayout {
+            spacing: Theme.rpx(10);
+            Rectangle { height: Theme.line; background: Theme.border; }
+            Text { text: "全局快捷键"; color: Theme.muted; font-size: Theme.rpx(13); }
+            HotkeySettings {}
+        }
+    }
+}
+
+// 同一份资料表单随宽度切换双列与单列。只移动卡片，不在缩放期间销毁输入控件。
+export component PersonalCenter inherits Rectangle {
+    in property <image> current-avatar;
+    private property <length> gap: Theme.rpx(16);
+    private property <length> inset: root.width < Theme.rpx(520) ? Theme.rpx(8) : Theme.rpx(22);
+    background: Theme.bg;
+    VerticalLayout {
+        padding: root.inset; spacing: root.gap;
+        HorizontalLayout {
+            height: Theme.rpx(34);
+            Text {
+                text: "个人中心"; color: Theme.text; font-weight: 600;
+                font-size: Theme.rpx(21); vertical-alignment: center; horizontal-stretch: 1;
+            }
+            if P.can-devices : YlButton {
+                icon: Icons.devices; text: "登录设备"; enabled: !P.busy;
+                clicked => { P.action("devices"); }
+            }
+        }
+        if P.status != "" : Text { text: P.status; color: Theme.text; wrap: char-wrap; }
+        scroll := ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: always-off;
+            content-width: self.visible-width;
+            content-height: canvas.height;
+            canvas := Rectangle {
+                private property <bool> two-columns: self.width >= Theme.rpx(820) && (P.can-password || P.can-quick);
+                private property <bool> prefer-quick: P.quick-first && P.can-quick;
+                width: scroll.visible-width;
+                height: max(profile.y + profile.height, options.y + options.height);
+                x: 0; y: 0;
+                profile := ProfileCard {
+                    width: canvas.two-columns ? (canvas.width - root.gap) * 0.52 : canvas.width;
+                    x: 0;
+                    y: !canvas.two-columns && canvas.prefer-quick ? options.height + root.gap : 0;
+                    current-avatar: root.current-avatar;
+                }
+                options := VerticalLayout {
+                    x: canvas.two-columns ? profile.width + root.gap : 0;
+                    y: canvas.two-columns || canvas.prefer-quick ? 0 : profile.height + root.gap;
+                    width: canvas.width - self.x;
+                    height: self.preferred-height;
+                    spacing: root.gap;
+                    if canvas.prefer-quick : QuickSettings {}
+                    if P.can-password : SecurityCard {}
+                    if P.can-quick && !canvas.prefer-quick : QuickSettings {}
+                }
+            }
+        }
+    }
 }

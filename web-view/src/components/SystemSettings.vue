@@ -17,7 +17,7 @@ import ServerSettings from '@/views/person/ServerSettings.vue'
 import { themePreference, setThemePreference } from '@/styles/theme'
 import type { ThemePreference } from '@/styles/theme'
 
-const props = defineProps<{ show: boolean }>()
+const props = defineProps<{ show: boolean; initialTab?: 'general' | 'about' }>()
 const emit = defineEmits<{ close: [] }>()
 
 const message = useMessage()
@@ -85,7 +85,10 @@ async function load() {
 }
 
 watch(() => props.show, (v) => {
-  if (v) load()
+  if (v) {
+    tab.value = props.initialTab ?? 'general'
+    load()
+  }
 })
 onMounted(load)
 
@@ -182,7 +185,9 @@ function close() {
       <n-tab-pane name="about" tab="关于">
         <n-descriptions label-placement="left" :column="1" size="small" bordered>
           <n-descriptions-item label="版本">{{ version }}</n-descriptions-item>
-          <n-descriptions-item label="更新">在「应用更新」页检查并安装新版本。</n-descriptions-item>
+          <n-descriptions-item label="公安备案">
+            <a href="https://beian.mps.gov.cn/#/query/webSearch?code=51050302000138" rel="noreferrer" target="_blank">川公网安备51050302000138号</a>
+          </n-descriptions-item>
         </n-descriptions>
       </n-tab-pane>
     </n-tabs>

@@ -1,4 +1,4 @@
-//! 原生客户端入口。每个私有目录只允许一个写入者，日志中不得记录响应正文。
+//! 原生客户端入口。每个私有目录只允许一个写入者，默认不记录响应正文。
 pub mod api;
 mod network;
 pub mod node_pool;
@@ -6,6 +6,8 @@ mod pairing;
 mod storage;
 pub mod sync;
 pub mod transfer;
+#[cfg(feature = "desktop_update")]
+pub mod update;
 
 pub use network::{Endpoint, OFFLINE};
 use serde_json::Value;

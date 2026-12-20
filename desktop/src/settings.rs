@@ -6,13 +6,41 @@ use uuid::Uuid;
 
 /// 原生端使用独立配置目录，避免改动旧版客户端的节点和登录状态。
 pub(crate) fn folder() -> Option<PathBuf> {
-    let dir = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
+    ensure_folder().ok()
+}
+
+#[cfg(windows)]
+fn data_root() -> Option<PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr::null_mut};
+    use windows_sys::Win32::UI::Shell::{CSIDL_LOCAL_APPDATA, SHGetFolderPathW};
+    // IDE 可能不继承完整的用户环境。仅回退到 Windows 为当前用户指定的本地数据目录。
+    if let Some(path) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute()) {
+        return Some(path);
+    }
+    let mut path = [0u16; 260];
+    let result = unsafe {
+        SHGetFolderPathW(null_mut(), CSIDL_LOCAL_APPDATA as i32, null_mut(), 0, path.as_mut_ptr())
+    };
+    if result != 0 { return None; }
+    let end = path.iter().position(|&c| c == 0)?;
+    Some(PathBuf::from(OsString::from_wide(&path[..end])))
+}
+
+#[cfg(not(windows))]
+fn data_root() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+}
+
+pub(crate) fn ensure_folder() -> Result<PathBuf, String> {
+    let dir = data_root()
+        .filter(|p| p.is_absolute())
+        .ok_or("找不到用户应用数据目录")?
         .join("FileSyncNative");
-    fs::create_dir_all(&dir).ok()?;
-    Some(dir)
+    fs::create_dir_all(&dir).map_err(|e| format!("创建应用目录 {} 失败，{e}", dir.display()))?;
+    Ok(dir)
 }
 
 /// 设备身份跨启动保持稳定，配置目录不可写时只在本进程内使用。

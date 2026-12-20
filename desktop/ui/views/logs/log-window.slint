@@ -1,0 +1,248 @@
+import { ComboBox, LineEdit, CheckBox, ListView, Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "@ui/theme.slint";
+import { Icons } from "@ui/assets/icons.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+
+export struct LogEntry {
+    stamp: string,
+    severity: string,
+    origin: string,
+    message: string,
+}
+
+// 原版日志窗口使用固定深色控制台。日志配色只在本窗口使用。
+global ConsoleColors {
+    out property <color> bg: #1e1e1e;
+    out property <color> toolbar: #252526;
+    out property <color> text: #d4d4d4;
+    out property <color> time: #82b96c;
+    out property <color> source: #c586c0;
+    out property <color> selected: #094771;
+}
+
+export component LogWindow inherits Window {
+    title: "私有云 · 日志";
+    icon: @image-url("@ui/assets/cloud.png");
+    preferred-width: 960 * Theme.line;
+    preferred-height: 560 * Theme.line;
+    min-width: 420 * Theme.line;
+    min-height: 260 * Theme.line;
+    background: ConsoleColors.bg;
+    default-font-size: Theme.rpx(12);
+    in property <[LogEntry]> entries;
+    in property <[string]> sources;
+    in property <int> total;
+    in-out property <int> level;
+    in-out property <int> origin;
+    in-out property <int> selected: -1;
+    in-out property <string> keyword;
+    in-out property <string> copy-status;
+    // 详细网络日志决定新事件是否记录；级别、来源、WS 只影响窗口筛选。
+    in-out property <bool> debug-enabled: false;
+    in-out property <bool> ws-only;
+    callback set-debug(bool);
+    callback filter();
+    private property <bool> narrow: root.width < Theme.rpx(850);
+    private property <bool> detail: root.selected >= 0 && root.selected < root.entries.length;
+    callback clear-logs();
+    callback copy-line(int);
+    private property <bool> follow: true;
+    init => {
+        Palette.color-scheme = ColorScheme.dark;
+        Theme.dark = true;
+        Theme.fit(root.width, root.height);
+    }
+    changed width => { Theme.fit(root.width, root.height); }
+    changed height => { Theme.fit(root.width, root.height); }
+    changed level => { root.filter(); }
+    changed origin => { root.filter(); }
+    changed ws-only => { root.filter(); }
+    changed keyword => { search-delay.stop(); search-delay.start(); }
+    search-delay := Timer {
+        running: false;
+        interval: 120ms;
+        triggered => { self.stop(); root.filter(); }
+    }
+    changed selected => { root.copy-status = ""; }
+    changed follow => { root.align-view(); }
+    public function align-view() {
+        if root.entries.length == 0 { stream.content-y = 0; }
+        else if root.follow { stream.content-y = min(0, stream.visible-height - stream.content-height); }
+    }
+
+    keys := FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if root.detail && event.text == Key.Escape {
+                root.selected = -1;
+                return accept;
+            }
+            return reject;
+        }
+    }
+    VerticalLayout {
+        // 窗口决定布局边界，避免详情区按窗口高度占比反向参与窗口尺寸推导。
+        x: 0; y: 0;
+        width: root.width;
+        height: root.height;
+        Rectangle {
+            height: Theme.rpx((root.narrow ? 74 : 40) + (root.debug-enabled ? 24 : 0));
+            background: ConsoleColors.toolbar;
+            if root.debug-enabled : Text {
+                x: Theme.rpx(8);
+                y: parent.height - Theme.rpx(24);
+                width: parent.width - 2 * self.x;
+                height: Theme.rpx(22);
+                text: "DEBUG 会将参数及凭证明文写入 debug.log";
+                color: Theme.danger;
+                vertical-alignment: center;
+                font-size: Theme.rpx(12);
+            }
+            filters := HorizontalLayout {
+                x: Theme.rpx(8); y: Theme.rpx(5);
+                width: root.narrow ? parent.width - 2 * self.x : controls.x - self.x - Theme.rpx(8);
+                height: Theme.rpx(30); spacing: Theme.rpx(6);
+                ComboBox {
+                    model: ["全部级别", "DEBUG", "INFO", "WARN", "ERROR"];
+                    current-index <=> root.level;
+                    width: Theme.rpx(98);
+                }
+                ComboBox {
+                    model: root.sources;
+                    current-index <=> root.origin;
+                    enabled: !root.ws-only;
+                    width: Theme.rpx(root.narrow ? 104 : 130);
+                }
+                YlButton {
+                    text: "WS"; selected: root.ws-only;
+                    height: Theme.rpx(28);
+                    clicked => { root.ws-only = !root.ws-only; }
+                }
+                LineEdit {
+                    text <=> root.keyword;
+                    placeholder-text: "过滤关键字 / 来源";
+                    min-width: 0; horizontal-stretch: 1;
+                }
+            }
+            controls := HorizontalLayout {
+                width: root.narrow ? parent.width - Theme.rpx(16) : Theme.rpx(396);
+                x: parent.width - self.width - Theme.rpx(8);
+                y: Theme.rpx(root.narrow ? 39 : 5);
+                height: Theme.rpx(30); spacing: Theme.rpx(6);
+                CheckBox {
+                    text: "网络 DEBUG（明文）";
+                    checked <=> root.debug-enabled;
+                    toggled => { root.set-debug(self.checked); }
+                }
+                CheckBox { text: "自动滚动"; checked <=> root.follow; }
+                Text {
+                    text: root.entries.length + " / " + root.total;
+                    vertical-alignment: center;
+                    color: Theme.muted;
+                    horizontal-stretch: 1;
+                }
+                YlButton {
+                    variant: YlButtonStyle.link;
+                    text: root.copy-status == "" ? "复制行" : root.copy-status;
+                    enabled: root.detail;
+                    clicked => { root.copy-line(root.selected); }
+                }
+                YlButton {
+                    variant: YlButtonStyle.link;
+                    text: "清空";
+                    enabled: root.total > 0;
+                    clicked => { root.clear-logs(); }
+                }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            stream := ListView {
+                horizontal-scrollbar-policy: always-off;
+                changed content-height => { root.align-view(); }
+                for entry[i] in root.entries : Rectangle {
+                    height: Theme.rpx(23);
+                    background: root.selected == i ? ConsoleColors.selected
+                        : hit.has-hover ? ConsoleColors.toolbar : transparent;
+                    stamp := Text {
+                        x: Theme.rpx(8); y: Theme.rpx(2);
+                        text: entry.stamp; font-family: "Consolas"; color: ConsoleColors.time;
+                    }
+                    Text {
+                        x: Theme.rpx(113); y: Theme.rpx(2); text: entry.severity;
+                        font-family: "Consolas"; font-weight: 600;
+                        color: entry.severity == "ERROR" ? Theme.danger
+                            : entry.severity == "WARN" ? Theme.warning
+                            : entry.severity == "DEBUG" ? Theme.muted : Theme.cpu-chart;
+                    }
+                    source := Text {
+                        x: Theme.rpx(165); y: Theme.rpx(2);
+                        width: min(parent.width * 0.2, Theme.rpx(136));
+                        text: entry.origin; color: ConsoleColors.source;
+                        overflow: elide;
+                    }
+                    msg := Text {
+                        x: source.x + source.width + Theme.rpx(8);
+                        width: max(Theme.line, parent.width - self.x - Theme.rpx(12));
+                        y: Theme.rpx(2);
+                        text: entry.message; color: ConsoleColors.text;
+                        overflow: elide;
+                    }
+                    hit := TouchArea {
+                        clicked => { keys.focus(); root.selected = root.selected == i ? -1 : i; }
+                        double-clicked => { keys.focus(); root.selected = i; root.copy-line(i); }
+                    }
+                }
+            }
+            if root.entries.length == 0 : Text {
+                text: root.total == 0 ? "暂无日志" : "没有匹配的日志";
+                color: Theme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        // 详情区只给当前选中行排版完整内容，超长报文可独立滚动和复制。
+        if root.detail : detail-panel := Rectangle {
+            height: min(Theme.rpx(174), root.height * 0.32);
+            background: ConsoleColors.toolbar;
+            private property <LogEntry> line: root.entries[root.selected];
+            // 标题和关闭入口固定，长报文只滚动正文。
+            header := HorizontalLayout {
+                y: 0;
+                height: Theme.rpx(30);
+                padding-left: Theme.rpx(8);
+                padding-right: Theme.rpx(4);
+                Text {
+                    text: detail-panel.line.stamp + "  [" + detail-panel.line.severity + "]  " + detail-panel.line.origin;
+                    color: ConsoleColors.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                YlButton {
+                    variant: YlButtonStyle.icon-only;
+                    icon: Icons.close;
+                    description: "关闭日志详情";
+                    width: Theme.rpx(30);
+                    height: Theme.rpx(30);
+                    clicked => { root.selected = -1; }
+                }
+            }
+            ScrollView {
+                y: header.height;
+                height: parent.height - self.y;
+                horizontal-scrollbar-policy: always-off;
+                content-width: self.visible-width;
+                content-height: body.preferred-height + Theme.rpx(16);
+                body := Text {
+                    x: Theme.rpx(8); y: Theme.rpx(8);
+                    width: parent.visible-width - Theme.rpx(16);
+                    text: detail-panel.line.message;
+                    color: ConsoleColors.text;
+                    wrap: char-wrap;
+                }
+            }
+        }
+    }
+}

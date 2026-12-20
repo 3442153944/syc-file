@@ -11,5 +11,4 @@ export component TransferTabs inherits ToolRow {
     LibraryAction { text: "冲突待办"; command: "conflicts"; selected: LibraryBridge.mode == "conflicts"; }
     Rectangle { horizontal-stretch: 1; }
     if LibraryBridge.mode == "tasks": LibraryAction { text: "清理已完成/失败"; command: "clear"; }
-    if LibraryBridge.mode == "history": LibraryAction { text: "删除记录"; command: "forget"; requires-selection: true; }
 }

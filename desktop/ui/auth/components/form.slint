@@ -1,0 +1,96 @@
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { Theme } from "@ui/theme.slint";
+
+// 共用卡片排版与操作区。各表单独立持有密码等输入，离开当前模式时一并销毁。
+export component AuthForm inherits VerticalLayout {
+    in property <string> title;
+    in property <string> server;
+    in property <string> status;
+    in property <bool> busy;
+    in property <bool> registration;
+    in-out property <string> username;
+    in-out property <string> validation;
+    private property <bool> login: root.title == "登录";
+    private property <bool> show-register: root.login && root.registration;
+    callback navigate(string);
+    callback submit(string, string);
+    callback confirm();
+    callback clear-fields();
+
+    changed server => {
+        root.validation = "";
+        // 登录凭据由宿主在切换节点时重新绑定，避免初次布局清空刚恢复的密码。
+        if !root.login { root.clear-fields(); }
+    }
+    // 点击与回车共用提交入口，避免请求中重复提交。口令只在本次调用期间传给宿主。
+    public function send(password: string, extra: string) {
+        if !root.busy {
+            root.validation = "";
+            root.submit(password, extra);
+            root.clear-fields();
+        }
+    }
+
+    padding-left: clamp(root.width * 0.08, Theme.rpx(16), Theme.rpx(40));
+    padding-right: self.padding-left;
+    Rectangle { vertical-stretch: 40; }
+    Text {
+        height: Theme.rpx(42);
+        text: root.login ? "私有云系统" : root.title; color: Theme.text;
+        horizontal-alignment: center; vertical-alignment: center;
+        font-size: Theme.rpx(28); font-weight: 600;
+    }
+    Rectangle { vertical-stretch: 36; }
+    @children
+    Rectangle { vertical-stretch: root.login ? 8 : 30; }
+    HorizontalLayout {
+        height: Theme.rpx(32); spacing: Theme.rpx(6);
+        Text {
+            min-width: 0; text: root.validation != "" ? root.validation : root.status; color: Theme.muted; wrap: word-wrap; overflow: elide;
+            font-size: Theme.rpx(12); vertical-alignment: center; horizontal-stretch: 1;
+        }
+        YlButton {
+            width: Theme.rpx(80);
+            text: root.login ? "忘记密码？" : "返回登录";
+            variant: YlButtonStyle.link; enabled: !root.busy;
+            clicked => { root.clear-fields(); root.navigate(root.login ? "重置密码" : "登录"); }
+        }
+    }
+    Rectangle { vertical-stretch: 25; }
+    YlButton {
+        large: true; block: true;
+        variant: YlButtonStyle.primary;
+        loading: root.busy;
+        text: root.busy ? root.title + "中…" : root.title;
+        clicked => { root.confirm(); }
+    }
+    Rectangle { vertical-stretch: 25; max-height: root.show-register ? root.height : 0; }
+    Rectangle {
+        height: root.show-register ? Theme.rpx(24) : 0; visible: root.show-register;
+        HorizontalLayout {
+            spacing: Theme.rpx(12);
+            Rectangle { y: (parent.height - self.height) / 2; height: Theme.line; background: Theme.border; }
+            Text {
+                text: "还没有账号？"; font-size: Theme.rpx(15); color: Theme.text;
+                horizontal-stretch: 0; vertical-alignment: center;
+            }
+            Rectangle { y: (parent.height - self.height) / 2; height: Theme.line; background: Theme.border; }
+        }
+    }
+    Rectangle { vertical-stretch: 25; max-height: root.show-register ? root.height : 0; }
+    YlButton {
+        visible: root.show-register;
+        height: root.show-register ? Theme.rpx(34) : 0; block: true; text: "立即注册"; enabled: root.show-register && !root.busy;
+        clicked => { root.clear-fields(); root.navigate("注册"); }
+    }
+    Rectangle { vertical-stretch: 24; }
+    Rectangle { height: Theme.line; background: Theme.border; }
+    Rectangle { vertical-stretch: 16; }
+    Text {
+        height: Theme.rpx(22);
+        text: "© 2025 私有云系统 - 多端文件同步平台";
+        color: Theme.muted.transparentize(0.25); font-size: Theme.rpx(12);
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    Rectangle { vertical-stretch: 39; }
+}

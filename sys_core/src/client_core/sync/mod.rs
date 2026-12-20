@@ -14,6 +14,7 @@ mod ledger;
 mod runtime;
 pub(crate) use runtime::saved_nodes;
 mod socket;
+pub use socket::{Socket, desktop_connect};
 #[cfg(test)]
 mod tests;
 mod tree;

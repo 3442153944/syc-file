@@ -1,21 +1,19 @@
 import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
 import { Theme, Card } from "@ui/theme.slint";
-import { ScrollView } from "std-widgets.slint";
+import { AppLogo } from "@ui/components/app-logo.slint";
 
 export global AboutBridge {
     in-out property <bool> showing;
-    in-out property <bool> checking;
     in-out property <bool> can-check;
-    in-out property <bool> failed;
     in-out property <string> version;
     in-out property <string> platform;
-    in-out property <string> status;
-    in-out property <string> notes;
+    out property <string> filing-number: "川公网安备51050302000138号";
+    callback filing();
     callback open();
     callback check();
 }
 
-// 只展示当前客户端和服务端发布的版本信息，不提供安装入口。
+// 检查、下载安装由独立窗口管理，关闭此面板不影响更新任务。
 export component AboutPanel inherits Rectangle {
     private property <length> unit: clamp(min(root.width / 82, root.height / 52), Theme.rpx(14), Theme.rpx(20));
     visible: AboutBridge.showing;
@@ -23,7 +21,7 @@ export component AboutPanel inherits Rectangle {
     TouchArea { clicked => { AboutBridge.showing = false; } }
     Card {
         width: min(parent.width * 0.92, root.unit * 32);
-        height: min(parent.height * 0.92, root.unit * (AboutBridge.notes == "" ? 19 : 30));
+        height: min(parent.height * 0.92, root.unit * 18);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         drop-shadow-blur: root.unit * 1.7;
@@ -36,39 +34,25 @@ export component AboutPanel inherits Rectangle {
             HorizontalLayout {
                 height: root.unit * 4;
                 spacing: root.unit * 0.86;
-                Image { source: @image-url("@ui/assets/cloud.png"); image-fit: contain; width: root.unit * 4; }
+                AppLogo { width: root.unit * 4; }
                 VerticalLayout {
                     Text { text: "私有云  v" + AboutBridge.version; color: Theme.text; font-size: root.unit * 1.14; font-weight: 600; }
                     Text { text: AboutBridge.platform; color: Theme.muted; font-size: root.unit * 0.93; }
                 }
             }
             Rectangle { height: Theme.line; background: Theme.border; }
-            Text {
-                text: AboutBridge.status;
-                color: AboutBridge.failed ? Theme.danger : Theme.text;
-                wrap: word-wrap;
-                overflow: elide;
-                vertical-stretch: 1;
-            }
-            if AboutBridge.notes != "" : ScrollView {
-                height: min(root.height * 0.3, root.unit * 10);
-                content-width: self.visible-width;
-                Text {
-                    width: parent.visible-width;
-                    text: AboutBridge.notes;
-                    wrap: word-wrap;
-                    color: Theme.muted;
-                    height: self.preferred-height;
-                }
+            YlButton {
+                text: AboutBridge.filing-number;
+                variant: YlButtonStyle.link;
+                clicked => { AboutBridge.filing(); }
             }
             HorizontalLayout {
                 spacing: root.unit * 0.57;
                 Rectangle { horizontal-stretch: 1; }
                 YlButton { text: "关闭"; clicked => { AboutBridge.showing = false; } }
                 YlButton {
-                    text: AboutBridge.checking ? "正在检查…" : "检查更新";
+                    text: AboutBridge.can-check ? "检查更新" : "登录后检查更新";
                     enabled: AboutBridge.can-check;
-                    loading: AboutBridge.checking;
                     variant: YlButtonStyle.primary;
                     clicked => { AboutBridge.check(); }
                 }

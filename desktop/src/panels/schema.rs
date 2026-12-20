@@ -13,6 +13,12 @@ pub fn columns(page: &str) -> &'static [Column] {
             ("协议", "protocol", 125),
             ("连接数", "connections", 160),
         ],
+        "DiskIO" => &[
+            ("进程", "name", 240),
+            ("PID", "pid", 100),
+            ("磁盘读取", "disk_read_bytes", 160),
+            ("磁盘写入", "disk_write_bytes", 160),
+        ],
         "Processes" => &[
             ("进程", "name", 220),
             ("PID", "pid", 95),
@@ -25,16 +31,17 @@ pub fn columns(page: &str) -> &'static [Column] {
             ("核心", "trigger_core", 100),
             ("触发占用", "trigger_cpu_percent", 125),
             ("状态", "status", 120),
-            ("触发时间戳", "triggered_at", 155),
+            ("触发时间", "triggered_at", 195),
+            ("恢复时间", "resolved_at", 195),
         ],
         "CpuHistory" => &[
-            ("采样时间戳", "t", 170),
+            ("采样时间", "t", 195),
             ("CPU", "cpu", 130),
             ("内存使用率", "mem", 130),
             ("已用内存", "mem_used", 140),
         ],
         "NetHistory" => &[
-            ("采样时间戳", "t", 170),
+            ("采样时间", "t", 195),
             ("上传", "send_rate", 135),
             ("下载", "recv_rate", 135),
             ("在线设备", "online_devices", 120),
@@ -58,7 +65,6 @@ pub fn columns(page: &str) -> &'static [Column] {
         ],
         "UserManage" => &[
             ("用户名", "username", 160),
-            ("级别", "level", 110),
             ("状态", "status", 85),
             ("在线", "online", 80),
             ("设备", "device_count", 75),
@@ -94,7 +100,9 @@ pub fn columns(page: &str) -> &'static [Column] {
             ("服务商", "provider", 130),
             ("主机", "host", 180),
             ("状态", "last_status", 110),
-            ("延迟 ms", "last_latency_ms", 95),
+            ("延迟 ms", "last_latency_ms", 112),
+            ("检测时间", "last_checked_at", 188),
+            ("异常原因", "last_error", 180),
         ],
         "DshTokenManage" => &[
             ("名称", "label", 170),
@@ -104,17 +112,20 @@ pub fn columns(page: &str) -> &'static [Column] {
             ("到期时间", "expires_at", 200),
         ],
         "Mesh" => &[
-            ("用户", "username", 140),
-            ("网络地址", "address", 160),
-            ("连接", "online", 80),
-            ("节点状态", "status", 110),
-            ("组织", "org", 110),
-            ("分组", "group", 100),
-            ("端点", "endpoint", 180),
+            ("用户", "username", 115),
+            ("网络地址", "address", 137),
+            ("连接", "online", 90),
+            ("节点状态", "status", 108),
+            ("组织", "org", 106),
+            ("分组", "group", 88),
+            ("端点", "endpoint", 220),
+            ("最后在线", "last_seen", 188),
+            ("设备编号", "device_id", 196),
         ],
         "AppUpdateManage" => &[
             ("版本", "version_name", 120),
             ("版本号", "version_code", 100),
+            ("包类型", "bundle_type", 140),
             ("架构", "arch", 90),
             ("安装包", "file_name", 240),
             ("大小", "file_size", 105),
@@ -127,18 +138,7 @@ pub fn columns(page: &str) -> &'static [Column] {
             ("大小", "size", 100),
             ("类型", "content_type", 100),
         ],
-        "EditProfile" => &[
-            ("账号", "username", 150),
-            ("邮箱", "email", 210),
-            ("手机号", "phone", 170),
-            ("级别", "level", 120),
-        ],
-        "QuickShareSettings" => &[
-            ("账号", "username", 150),
-            ("快捷键", "quick_share_hotkey", 180),
-            ("有效期（分钟）", "quick_share_expire_minutes", 180),
-        ],
-        "PersonalCenter" | "DeviceManage" => &[
+        "LoginDevices" | "DeviceManage" => &[
             ("设备名", "device_name", 160),
             ("平台", "device_type", 120),
             ("状态", "online", 90),
@@ -166,21 +166,27 @@ pub fn columns(page: &str) -> &'static [Column] {
     }
 }
 
-/// 返回输入提示及按钮文字。操作名同时用于确认和请求分派，修改时需同步更新。
+/// 直接作用于一条记录的操作显示在表格内，命令名与确认栏和请求分派共用。
+pub fn row_actions(page: &str) -> &'static [&'static str] {
+    match page {
+        "UserManage" => &["修改邮箱", "切换启用状态"],
+        "RouteManage" => &["编辑", "切换启用状态"],
+        "GuestManage" => &["切换启用状态", "有效期重设为 24 小时", "删除访客"],
+        "CacheManage" => &["清理选中缓存"],
+        "DshTokenManage" => &["撤销令牌"],
+        "VpsNodeManage" => &["检查节点"],
+        "Mesh" => &["踢下线", "暂停 15 分钟", "解除封禁"],
+        "AppUpdateManage" => &["切换启用状态", "切换强制更新"],
+        "LoginDevices" | "DeviceManage" => &["踢下线", "解绑设备"],
+        _ => &[],
+    }
+}
+
+/// 需要额外输入的编辑动作及全局命令保留在工具栏。
 pub fn actions(page: &str) -> (&'static str, &'static [&'static str]) {
     match page {
-        "UserManage" => ("新邮箱", &["修改邮箱", "切换启用状态", "调整级别"]),
-        "RouteManage" => ("新标题", &["修改标题", "切换启用状态"]),
-        "GuestManage" => ("", &["切换启用状态", "有效期重设为 24 小时", "删除访客"]),
-        "CacheManage" => ("", &["清理选中缓存"]),
-        "DshTokenManage" => ("", &["撤销令牌"]),
-        "VpsNodeManage" => ("", &["检查节点"]),
-        "Mesh" => ("", &["踢下线", "暂停 15 分钟", "解除封禁"]),
-        "AppUpdateManage" => ("", &["切换启用状态", "切换强制更新"]),
-        "PersonalCenter" | "DeviceManage" => ("新设备名", &["重命名", "踢下线", "解绑设备"]),
+        "LoginDevices" | "DeviceManage" => ("新设备名", &["重命名"]),
         "ClipboardSync" => ("", &["复制文本到本机", "清空全部历史"]),
-        "EditProfile" => ("新的邮箱或手机号", &["修改邮箱", "修改手机号"]),
-        "QuickShareSettings" => ("快传有效期（分钟）", &["保存有效期"]),
         "LogViewer" => ("", &["清空本地日志"]),
         "Speedtest" | "ServerSettings" => ("", &["上下行测速（各 1 MiB）"]),
         _ => ("", &[]),

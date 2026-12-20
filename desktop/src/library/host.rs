@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex};
 use sys_core::upload::PlannerSettings;
 use sys_core::upload::{HostFuture, RequestBody, Response, UploadHost, UploadRequest};
 use sys_core::upload_planner::{PersistedState, PlannerNodeConfig};
-pub(super) struct DesktopHost {
-    pub(super) client: ApiClient,
-    pub(super) planner: Arc<Mutex<PersistedState>>,
+pub(crate) struct DesktopHost {
+    pub(crate) client: ApiClient,
+    pub(crate) planner: Arc<Mutex<PersistedState>>,
 }
 impl UploadHost for DesktopHost {
     fn request(&self, request: UploadRequest) -> HostFuture<'_, Response<serde_json::Value>> {
@@ -80,7 +80,7 @@ impl UploadHost for DesktopHost {
 
 /// 以本次任务持有的客户端为准，节点列表和客户端快照不匹配时只走原入口。
 /// 保留稳定的节点编号及上游关系，让共享调度器校验后端、复用测速并折算共享带宽。
-pub(super) fn settings(
+pub(crate) fn settings(
     base: &str,
     relays: Vec<(String, String, Option<String>)>,
     state: PersistedState,

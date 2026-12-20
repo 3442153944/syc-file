@@ -1,0 +1,265 @@
+; 机器级安装。只替换本程序文件，保留配置、日志和同步目录。
+Unicode true
+RequestExecutionLevel admin
+ManifestDPIAware true
+SetCompressor /SOLID lzma
+!include "MUI2.nsh"
+!include "FileFunc.nsh"
+!include "LogicLib.nsh"
+!include "stop-tunnel.nsh"
+
+!define APP "filesync-native.exe"
+!define MARKER "filesync-native.install"
+!define OWNER "filesync-native|slint-nsis|windows|${ARCH}"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\FileSyncNative"
+!define WORK "$INSTDIR\.filesync-native-update"
+!include "path.nsh"
+Name "私有云"
+OutFile "${OUTPUT}"
+InstallDir "$PROGRAMFILES64\FileSyncNative"
+!define MUI_ICON "..\..\web-view\src-tauri\icons\icon.ico"
+!define MUI_UNICON "..\..\web-view\src-tauri\icons\icon.ico"
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+Var WaitPid
+Var Restart
+Var Existing
+Var OldVersion
+
+Function .onInit
+  SetRegView 64
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "--wait-pid=" $WaitPid
+  ${If} ${Errors}
+    StrCpy $WaitPid ""
+    ; 手动覆盖安装默认沿用 64 位卸载记录，显式选择的目录仍要重新校验。
+    ReadRegStr $1 HKLM "${UNINSTALL_KEY}" "InstallLocation"
+    ${If} $1 != ""
+      StrCpy $INSTDIR $1
+    ${EndIf}
+  ${Else}
+    IntCmpU $WaitPid 0 invalid_pid invalid_pid valid_pid
+  ${EndIf}
+valid_pid:
+  ClearErrors
+  ${GetOptions} $0 "--restart" $1
+  ${Unless} ${Errors}
+    StrCpy $Restart 1
+  ${EndUnless}
+  Return
+invalid_pid:
+  SetErrorLevel 2
+  Abort "无效的升级进程参数"
+FunctionEnd
+
+; 只等待指定 PID。旧进程已结束时 OpenProcess 返回 ERROR_INVALID_PARAMETER。
+Function WaitForOldProcess
+  StrCmp $WaitPid "" done
+  StrCpy $1 $WaitPid
+  System::Call 'kernel32::OpenProcess(i 0x101000, i 0, i r1) p.r2 ?e'
+  Pop $3
+  StrCmp $2 0 0 opened
+  StrCmp $3 87 done failed
+opened:
+  StrCpy $4 ${NSIS_MAX_STRLEN}
+  System::Call 'kernel32::QueryFullProcessImageNameW(p r2, i 0, w .r5, *i r4) i.r6'
+  StrCpy $7 1
+  StrCmp $6 0 close_handle
+  StrCmp $5 "$INSTDIR\${APP}" 0 close_handle
+  System::Call 'kernel32::WaitForSingleObject(p r2, i 60000) i.r7'
+close_handle:
+  System::Call 'kernel32::CloseHandle(p r2)'
+  StrCmp $7 0 done
+failed:
+  SetErrorLevel 3
+  Abort "原进程仍在运行或不属于此安装目录"
+done:
+FunctionEnd
+
+!macro ValidateMarker bad
+  ClearErrors
+  FileOpen $0 "$INSTDIR\${MARKER}" r
+  IfErrors ${bad}
+  FileRead $0 $1
+  FileClose $0
+  StrCmp $1 "${OWNER}" 0 ${bad}
+  ReadRegStr $1 HKLM "${UNINSTALL_KEY}" "InstallLocation"
+  StrCmp $1 "$INSTDIR" 0 ${bad}
+!macroend
+
+Function ValidateDirectory
+  StrCpy $Existing 0
+  IfFileExists "$INSTDIR\${MARKER}" installed
+  StrCmp $WaitPid "" 0 invalid
+  ReadRegStr $1 HKLM "${UNINSTALL_KEY}" "InstallLocation"
+  StrCmp $1 "" 0 invalid
+  ; 手动首次安装只接受空目录或新目录。
+  FindFirst $0 $1 "$INSTDIR\*"
+  IfErrors done
+next_entry:
+  StrCmp $1 "" empty
+  StrCmp $1 "." skip
+  StrCmp $1 ".." skip
+  FindClose $0
+  Goto invalid
+skip:
+  FindNext $0 $1
+  Goto next_entry
+empty:
+  FindClose $0
+  Goto done
+installed:
+  !insertmacro ValidateMarker invalid
+  IfFileExists "$INSTDIR\${APP}" 0 invalid
+  ReadRegStr $OldVersion HKLM "${UNINSTALL_KEY}" "DisplayVersion"
+  StrCpy $Existing 1
+  Goto done
+invalid:
+  SetErrorLevel 4
+  Abort "请选择空目录或本版本私有云的原安装目录"
+done:
+FunctionEnd
+
+; 在同一卷内先暂存再替换。被占用的文件不会强制解锁。
+!macro ReplacePayload filename target
+  ${If} ${FileExists} "$INSTDIR\${target}"
+    ClearErrors
+    Rename "$INSTDIR\${target}" "${WORK}\${filename}.old"
+    IfErrors rollback
+  ${EndIf}
+  ClearErrors
+  Rename "${WORK}\${filename}.new" "$INSTDIR\${target}"
+  IfErrors rollback
+!macroend
+
+!macro RestorePayload filename target
+  ${If} ${FileExists} "${WORK}\${filename}.old"
+    Delete "$INSTDIR\${target}"
+    Rename "${WORK}\${filename}.old" "$INSTDIR\${target}"
+  ${ElseIf} $Existing == 0
+    Delete "$INSTDIR\${target}"
+  ${EndIf}
+!macroend
+
+Section "私有云"
+  SetShellVarContext all
+  SetRegView 64
+  Call ValidateDirectory
+  Call WaitForOldProcess
+  IfFileExists "${WORK}\*.*" failed
+  ${If} $Existing == 1
+    !insertmacro StopFileSyncTunnel
+  ${EndIf}
+  ClearErrors
+  CreateDirectory "${WORK}"
+  IfErrors failed
+  SetOutPath "${WORK}"
+  ClearErrors
+  File "/oname=client.new" "${CLIENT}"
+  File "/oname=cli.new" "${CLI}"
+  File "/oname=tunnel.new" "..\..\web-view\src-tauri\resources\wireguard\wireguard.exe"
+  File "/oname=wg.new" "..\..\web-view\src-tauri\resources\wireguard\wg.exe"
+  WriteUninstaller "${WORK}\uninstall.new"
+  IfErrors cleanup
+  SetOutPath "$INSTDIR"
+  CreateDirectory "$INSTDIR\wireguard"
+  CreateDirectory "$INSTDIR\cli"
+  IfErrors cleanup
+  !insertmacro ReplacePayload tunnel "wireguard\wireguard.exe"
+  !insertmacro ReplacePayload wg "wireguard\wg.exe"
+  !insertmacro ReplacePayload cli "cli\syc.exe"
+  !insertmacro ReplacePayload uninstall "uninstall.exe"
+  !insertmacro ReplacePayload client "${APP}"
+  ${If} $Existing == 0
+    ClearErrors
+    FileOpen $0 "$INSTDIR\${MARKER}" w
+    IfErrors rollback
+    FileWrite $0 "${OWNER}"
+    FileClose $0
+    IfErrors rollback
+  ${EndIf}
+  ClearErrors
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "私有云"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\${APP}"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  IfErrors rollback
+  !insertmacro AddFileSyncPath
+  IfErrors rollback
+  CreateShortcut "$SMPROGRAMS\私有云.lnk" "$INSTDIR\${APP}"
+  Delete "${WORK}\client.old"
+  Delete "${WORK}\cli.old"
+  Delete "${WORK}\tunnel.old"
+  Delete "${WORK}\wg.old"
+  Delete "${WORK}\uninstall.old"
+  RMDir "${WORK}"
+  ${If} $Restart == 1
+    ; 交给现有资源管理器的普通用户令牌启动，不把安装器的管理员令牌传给应用。
+    ClearErrors
+    Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APP}"'
+    IfErrors restart_failed
+  ${EndIf}
+  SetErrorLevel 0
+  Goto done
+restart_failed:
+  SetErrorLevel 7
+  Abort "安装完成，请从开始菜单重新打开私有云"
+rollback:
+  !insertmacro RestorePayload client "${APP}"
+  !insertmacro RestorePayload cli "cli\syc.exe"
+  !insertmacro RestorePayload tunnel "wireguard\wireguard.exe"
+  !insertmacro RestorePayload wg "wireguard\wg.exe"
+  !insertmacro RestorePayload uninstall "uninstall.exe"
+  ${If} $Existing == 0
+    Delete "$INSTDIR\${MARKER}"
+    DeleteRegKey HKLM "${UNINSTALL_KEY}"
+  ${Else}
+    WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "$OldVersion"
+  ${EndIf}
+cleanup:
+  SetOutPath "$INSTDIR"
+  Delete "${WORK}\client.new"
+  Delete "${WORK}\cli.new"
+  Delete "${WORK}\tunnel.new"
+  Delete "${WORK}\wg.new"
+  Delete "${WORK}\uninstall.new"
+  RMDir "${WORK}"
+failed:
+  SetErrorLevel 5
+  Abort "程序文件被占用或写入失败，已停止安装"
+done:
+SectionEnd
+
+Section "Uninstall"
+  SetShellVarContext all
+  SetRegView 64
+  !insertmacro ValidateMarker invalid
+  Call un.StopFileSyncTunnel
+  !insertmacro RemoveFileSyncPath
+  IfErrors invalid
+  ClearErrors
+  Delete "$INSTDIR\${APP}"
+  IfErrors invalid
+  Delete "$INSTDIR\cli\syc.exe"
+  RMDir "$INSTDIR\cli"
+  Delete "$INSTDIR\wireguard\wireguard.exe"
+  Delete "$INSTDIR\wireguard\wg.exe"
+  RMDir "$INSTDIR\wireguard"
+  Delete "$INSTDIR\OFL.txt"
+  Delete "$INSTDIR\${MARKER}"
+  Delete "$INSTDIR\uninstall.exe"
+  Delete "$SMPROGRAMS\私有云.lnk"
+  DeleteRegKey HKLM "${UNINSTALL_KEY}"
+  RMDir "$INSTDIR"
+  Goto done
+invalid:
+  SetErrorLevel 6
+  Abort "安装标记无效或程序正在运行"
+done:
+SectionEnd

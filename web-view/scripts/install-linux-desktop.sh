@@ -1,24 +1,14 @@
 #!/bin/bash
-# 构建 Linux 桌面端并安装到系统：pnpm tauri build 出 deb，再用 apt 安装（系统级部署，不依赖构建目录里的二进制）。
-#
-# 用法：  bash scripts/install-linux-desktop.sh [--pin] [--desktop] [--no-build] [--uninstall]
-#   （默认）     构建 → 安装 deb：/usr/bin/filesync-desktop + 应用菜单入口 + 图标
-#   --pin        固定到 GNOME Dock（写 org.gnome.shell favorite-apps，需在桌面会话的终端里运行）
-#   --desktop    在桌面上放一个快捷方式
-#   --no-build   跳过构建，直接安装 src-tauri/target/release/bundle/deb 里最新的 deb
-#   --uninstall  卸载 deb，并取消 Dock 固定、删除桌面快捷方式
-#
-# 说明：
-#   - 安装用 apt-get（会自动装好 webkit2gtk 等依赖），并加 --reinstall：同版本号（比如一直是 0.1.0）也会
-#     真正覆盖，否则 apt 会因为「已是最新版本」什么都不做。需要 root：非 root 时自动用 sudo（会提示输入密码）。
-#   - deb 的入口文件叫 filesync-desktop.desktop：GNOME（Wayland）用窗口 app_id 去匹配 .desktop 文件名，
-#     Tauri 窗口的 app_id 就是可执行文件名 filesync-desktop，对得上才能归并到图标、固定到 Dock。
-#   - 正在运行的云梯不会被替换：装完需要退出并重新打开，才会用上新版本。
+# 构建并安装 Slint 桌面端和 syc CLI，使用系统 apt 处理依赖。
+# 用法：bash scripts/install-linux-desktop.sh [--pin] [--desktop] [--no-build] [--uninstall]
+# --pin 固定到 GNOME Dock；--desktop 建立桌面快捷方式。
+# --no-build 安装最近构建的本机架构原生 DEB。--uninstall 卸载原生桌面端。
+# 本地安装不使用签名私钥；正式发布请使用 desktop/scripts/build-update.py。
 set -euo pipefail
 
-APP_ID=filesync-desktop
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEB_DIR="$ROOT/src-tauri/target/release/bundle/deb"
+APP_ID=filesync-native
+ROOT="$(cd "$(dirname "$0")/../../desktop" && pwd)"
+DEB_DIR="$ROOT/target/release/bundle/deb"
 PIN=0
 DESK=0
 BUILD=1
@@ -30,7 +20,7 @@ while [ $# -gt 0 ]; do
         --desktop) DESK=1; shift ;;
         --no-build) BUILD=0; shift ;;
         --uninstall) UNINSTALL=1; shift ;;
-        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
         *) echo "未知参数: $1（--help 查看用法）" >&2; exit 2 ;;
     esac
 done
@@ -52,29 +42,10 @@ unpin() {
     gsettings set org.gnome.shell favorite-apps "$new" && echo "已从 Dock 取消固定"
 }
 
-# 早期版本的脚本会在用户目录放一份指向构建目录的入口和图标；它会盖住系统级入口，必须清掉
-remove_user_level_leftovers() {
-    local f="$DATA/applications/$APP_ID.desktop"
-    [ -f "$f" ] && { rm -f "$f"; echo "已清理旧的用户级入口：$f"; }
-    local s hc="$DATA/icons/hicolor"
-    for s in 32x32 128x128 256x256; do rm -f "$hc/$s/apps/$APP_ID.png"; done
-    # 图标缓存必须一并删掉：旧版脚本装图标时生成了 ~/.local/share/icons/hicolor/icon-theme.cache，
-    # 里面还记着「图标在用户目录」。PNG 删了而缓存留着，GTK / GNOME Shell 就会按缓存去找已经不存在的文件，
-    # 系统 deb 里那份反而不被采用——表现就是 Dock / 桌面上的图标变成空白。
-    # 用户目录里没有别的主题图标时，连同空目录一起清掉（有别的图标就只删缓存，让它下次自动重建）。
-    if [ -d "$hc" ]; then
-        rm -f "$hc/icon-theme.cache"
-        find "$hc" -mindepth 1 -type d -empty -delete 2>/dev/null || true
-        find "$hc" -mindepth 1 -type d -empty -delete 2>/dev/null || true   # 删掉 apps 后尺寸目录才变空，再扫一遍
-        rmdir "$hc" 2>/dev/null || true
-    fi
-    return 0
-}
-
 if [ "$UNINSTALL" = 1 ]; then
     unpin || true
     rm -f "$DESKTOP_DIR/$APP_ID.desktop"
-    remove_user_level_leftovers
+
     if dpkg -s "$APP_ID" >/dev/null 2>&1; then
         as_root apt-get remove -y "$APP_ID"
     else
@@ -86,11 +57,10 @@ fi
 
 # ── 构建 ──────────────────────────────────────────────────────
 if [ "$BUILD" = 1 ]; then
-    echo "==> 构建 deb（pnpm tauri build --bundles deb）"
-    ( cd "$ROOT" && pnpm tauri build --bundles deb )
+    python3 "$ROOT/scripts/build-update.py" --unsigned
 fi
 
-DEB="$(ls -t "$DEB_DIR"/${APP_ID}_*.deb 2>/dev/null | head -1 || true)"
+DEB="$(ls -t "$DEB_DIR"/${APP_ID}_*_"$(dpkg --print-architecture)".deb 2>/dev/null | head -1 || true)"
 if [ -z "$DEB" ]; then
     echo "找不到 deb：$DEB_DIR/${APP_ID}_*.deb（去掉 --no-build 重新构建）" >&2
     exit 1
@@ -99,7 +69,7 @@ DEB="$(readlink -f "$DEB")"
 echo "==> 安装 $DEB"
 
 # ── 安装 ──────────────────────────────────────────────────────
-remove_user_level_leftovers
+
 as_root apt-get install -y --reinstall "$DEB"
 
 [ -f "$SYS_ENTRY" ] || { echo "安装后没有找到 $SYS_ENTRY，请检查 deb" >&2; exit 1; }

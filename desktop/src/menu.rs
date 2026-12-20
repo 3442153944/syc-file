@@ -24,12 +24,14 @@ struct Catalog {
 // 菜单在后台线程解析，回到界面线程后再构造 Slint 的模型。
 type MenuItem = (String, String);
 
+#[derive(Clone)]
 struct MenuGroup {
     title: String,
     direct: String,
     items: Vec<MenuItem>,
 }
 
+#[derive(Clone)]
 pub struct Menu {
     personal: Vec<MenuItem>,
     groups: Vec<MenuGroup>,
@@ -122,6 +124,11 @@ impl Menu {
         overview.set_show_sync(visible("SyncManage"));
         overview.set_show_upload(visible("Upload"));
         ui.set_quick_settings(visible("QuickShareSettings"));
+        let profile = ui.global::<crate::ProfileBridge>();
+        profile.set_can_edit(visible("EditProfile"));
+        profile.set_can_password(visible("ChangePassword"));
+        profile.set_can_quick(visible("QuickShareSettings"));
+        profile.set_can_devices(visible("PersonalCenter"));
         overview.set_show_share(visible("QuickPaste"));
         overview.set_show_monitor(visible("System"));
         overview.set_show_transfers(visible("TransferList"));
@@ -176,13 +183,24 @@ pub fn install(ui: &AppWindow, ctx: Context) {
         if !ui.get_logged_in() {
             return;
         }
+        // 当前页面决定选中项。用菜单位置区分同名分组，打开下拉菜单不会改变选中页。
         let group = ui
             .get_menus()
             .iter()
-            .find(|g| g.direct == name || g.items.iter().any(|e| e.page == name));
-        ui.set_selected_group(group.map(|g| g.title).unwrap_or_default());
+            .position(|g| !name.is_empty() && (g.direct == name || g.items.iter().any(|e| e.page == name)));
+        ui.set_selected_group(group.map_or(-1, |index| index as i32));
         ui.set_notice("".into());
-        let p = name.as_str();
+        let requested = name.as_str();
+        let profile = ui.global::<crate::ProfileBridge>();
+        let p = match requested {
+            "PersonalCenter" | "EditProfile" | "ChangePassword" | "QuickShareSettings" => "PersonalCenter",
+            "LoginDevices" if !profile.get_can_devices() => return,
+            _ => requested,
+        };
+        if ui.get_page() == "PersonalCenter" && p != "PersonalCenter" {
+            profile.invoke_action("leave".into());
+        }
+        crate::diagnostics::record("DEBUG", "导航", format!("打开页面 {p}"));
         let is_library = matches!(
             p,
             "List"
@@ -194,17 +212,26 @@ pub fn install(ui: &AppWindow, ctx: Context) {
                 | "SyncWatch"
                 | "TransferList"
         );
+        if ui.get_library() && !is_library {
+            ui.global::<crate::LibraryBridge>().invoke_action("leave-files".into());
+        }
         ui.set_library(is_library);
-        ui.set_page(name.clone());
+        ui.set_page(p.into());
+        crate::websocket::set_monitor(matches!(p, "Dashboard" | "System" | "Network"));
         panels::open(
             &ui,
             &app,
-            if is_library || p == "Dashboard" {
+            if is_library || matches!(p, "Dashboard" | "PersonalCenter") {
                 ""
             } else {
                 p
             },
         );
+        if p == "PersonalCenter" {
+            profile.set_quick_first(requested == "QuickShareSettings" && profile.get_can_quick());
+            profile.set_show_password(requested == "ChangePassword" && profile.get_can_password());
+            profile.invoke_action("load".into());
+        }
         if is_library {
             library::open(&ui, &app, p)
         }
@@ -216,7 +243,17 @@ pub fn install(ui: &AppWindow, ctx: Context) {
     ui.on_logout(move || {
         let Some(ui) = weak.upgrade() else { return };
         // 先使旧会话失效，再清理可能被下一位用户看到的头像、任务和菜单。
+        crate::websocket::stop();
+        crate::update::logout();
+        ui.global::<crate::ProfileBridge>().invoke_action("leave".into());
         ctx.clear();
+        crate::shell::forget_login();
+        crate::hotkey::logout(&ui);
+        crate::shell::close_auxiliary();
+        panels::clear_logs();
+        crate::diagnostics::record("INFO", "会话", "已退出登录");
+        panels::set_actor(0, 0);
+        library::spaces::set_actor(&ui, 0, 0);
         ui.set_avatar(Default::default());
         ui.set_initials(Default::default());
         ui.set_account_entries(Default::default());
@@ -224,8 +261,11 @@ pub fn install(ui: &AppWindow, ctx: Context) {
         panels::open(&ui, &ctx, "");
         ui.set_logged_in(false);
         ui.set_page("".into());
+        ui.set_selected_group(-1);
         ui.set_menus(Default::default());
         ui.set_notice("已退出登录".into());
+        #[cfg(windows)]
+        crate::auth::remember::logout(&ui);
         dashboard::reset(&ui);
     });
 }

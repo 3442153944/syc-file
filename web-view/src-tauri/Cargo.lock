@@ -1319,7 +1319,6 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
- "tauri-plugin-updater",
  "tokio",
  "tokio-native-tls",
  "tokio-tungstenite",

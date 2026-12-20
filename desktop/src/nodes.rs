@@ -28,7 +28,7 @@ const BUILTIN: [(&str, &str, &str, Option<&str>); 3] = [
     ),
 ];
 
-fn trusted(address: &str) -> bool {
+pub(crate) fn trusted(address: &str) -> bool {
     BUILTIN.iter().any(|node| node.2 == address)
 }
 
@@ -106,7 +106,7 @@ fn check(ui: &AppWindow, ctx: &Context, all: bool) {
                 return;
             }
             // 部分旧节点没有 ping，注册能力仍单独查询。探测失败不能挡住登录或切换。
-            let api = ApiClient::new(&url, "", "");
+            let api = crate::diagnostics::observe(ApiClient::new(&url, "", ""));
             let Ok(Ok(r)) = tokio::time::timeout(
                 Duration::from_secs(5),
                 api.get::<serde_json::Value>("/system/status", None),
@@ -143,9 +143,9 @@ pub fn install(ui: &AppWindow, ctx: Context) {
             .and_then(|v| auth::base(&v).ok().map(String::from))
     };
     let custom = read("custom-node").unwrap_or_default();
-    let address = std::env::var("FILESYNC_SERVER")
+    let address = ctx.client().ok().map(|api| api.server_url().to_owned()).or_else(|| std::env::var("FILESYNC_SERVER")
         .ok()
-        .and_then(|v| auth::base(&v).ok().map(String::from))
+        .and_then(|v| auth::base(&v).ok().map(String::from)))
         .or_else(|| read("active-node"))
         .unwrap_or_else(|| BUILTIN[0].2.into());
     ui.set_server(address.clone().into());
@@ -200,6 +200,7 @@ pub fn install(ui: &AppWindow, ctx: Context) {
             n.set_custom(address.into());
         }
         ui.set_server(address.into());
+        crate::diagnostics::record("INFO", "节点", "已切换默认请求入口，保留在途传输");
         n.set_items(model(entries(address, &n.get_custom())));
         n.set_panel(0);
         n.set_pending("".into());
@@ -208,6 +209,17 @@ pub fn install(ui: &AppWindow, ctx: Context) {
         if !ui.get_logged_in() {
             ui.set_registration(false);
             ui.set_mode("登录".into());
+            if current != address {
+                ui.global::<crate::LoginPrefs>().set_password("".into());
+                #[cfg(windows)]
+                auth::remember::restore(&ui, false);
+            }
+        } else if current != address {
+            // 头像只使用新节点，切换线路不重建会话，也不打断原有传输。
+            crate::avatar::load(&ui, &ctx);
+            if ui.get_page() == "Dashboard" {
+                crate::dashboard::refresh(&ui, &ctx);
+            }
         }
         if let Some(d) = &dir {
             if (custom && fs::write(d.join("custom-node"), address).is_err())
@@ -232,12 +244,14 @@ mod tests {
         ctx.login(
             ApiClient::new(BUILTIN[0].2, "test", "device"),
             "guest".into(),
+            Some("static/avatar/example.png".into()),
         );
         let old = ctx.client().unwrap();
         let generation = ctx.generation();
         ctx.switch_relay(BUILTIN[1].2).unwrap();
         assert_eq!(ctx.generation(), generation);
         assert_eq!(ctx.username(), "guest");
+        assert_eq!(ctx.avatar_path().as_deref(), Some("static/avatar/example.png"));
         assert_eq!(old.server_url(), BUILTIN[0].2);
         assert_eq!(ctx.client().unwrap().server_url(), BUILTIN[1].2);
         let client = ctx.transfer_client(generation).unwrap();
@@ -247,6 +261,7 @@ mod tests {
         assert_eq!(pool[2].2.as_deref(), Some("ddns"));
         assert_eq!(relays(LOCAL).len(), 1);
         ctx.clear();
+        assert!(ctx.avatar_path().is_none());
         assert!(ctx.transfer_client(generation).is_err());
     }
 
@@ -288,7 +303,7 @@ mod tests {
                 "test-session",
                 "test-device",
             );
-            ctx.login(api, "demo".into());
+            ctx.login(api, "demo".into(), None);
             let request = |api: ApiClient| {
                 tokio::spawn(
                     async move { api.get::<u8>("/check", None).await.unwrap().data.unwrap() },

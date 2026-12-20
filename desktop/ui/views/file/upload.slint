@@ -1,11 +1,20 @@
-import { ToolRow } from "@ui/components/page-layout.slint";
+import { DataTable } from "@ui/components/data-table.slint";
 import { Theme } from "@ui/theme.slint";
-import { LibraryAction } from "@ui/library/action.slint";
-import { YlButtonStyle } from "@ui/components/yl-button.slint";
 import { LibraryBridge } from "@ui/library/bridge.slint";
 
-export component UploadActions inherits ToolRow {
-    spacing: Theme.rpx(8);
-    LibraryAction { text: "选择文件上传"; command: "upload"; variant: YlButtonStyle.primary; enabled: LibraryBridge.remote != ""; }
-    Rectangle { horizontal-stretch: 1; }
+// 个人空间只有一行，上传按钮使用这一行对应的可用目录。
+export component UploadSpace inherits DataTable {
+    min-height: Theme.rpx(84);
+    max-height: self.min-height;
+    columns: LibraryBridge.columns;
+    widths: [max(180, round(self.width / Theme.unit) - 660), 120, 120, 110, 110];
+    rows: LibraryBridge.rows;
+    selected <=> LibraryBridge.selected;
+    empty-text: LibraryBridge.busy ? "正在读取…" : LibraryBridge.load-failed ? "加载失败" : "未分配上传空间";
+    actions: ["打开目录", "上传文件"];
+    actions-enabled: !LibraryBridge.busy && LibraryBridge.remote != "";
+    row-action(index, name) => { LibraryBridge.action(name == "打开目录" ? "open-space" : "upload"); }
+    row-activated(index) => {
+        if LibraryBridge.remote != "" && !LibraryBridge.busy { LibraryBridge.action("open-space"); }
+    }
 }

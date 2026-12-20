@@ -1,0 +1,44 @@
+import { Theme } from "@ui/theme.slint";
+import { PanelsBridge as B } from "@ui/panels/bridge.slint";
+import { CheckBox, ComboBox, LineEdit } from "std-widgets.slint";
+
+component Field inherits HorizontalLayout {
+    in property <string> title;
+    spacing: Theme.rpx(10);
+    Text {
+        width: Theme.rpx(84); text: root.title; color: Theme.text;
+        horizontal-alignment: right; vertical-alignment: center;
+    }
+    @children
+}
+
+export component RouteFields inherits VerticalLayout {
+    spacing: Theme.rpx(8);
+    Field {
+        title: "类型";
+        ComboBox {
+            model: ["页面", "菜单分组"];
+            current-index <=> B.route-kind;
+            enabled: B.editor == "新增路由";
+        }
+    }
+    Field { title: "标题"; LineEdit { text <=> B.route-title; } }
+    Field { title: "编码"; LineEdit { text <=> B.route-code; enabled: B.editor == "新增路由"; } }
+    Field { title: "路径"; LineEdit { text <=> B.route-path; enabled: !B.route-builtin; } }
+    if B.route-kind == 0 : Field { title: "页面组件"; LineEdit { text <=> B.route-component; enabled: !B.route-builtin; } }
+    if B.route-kind == 0 : Field { title: "路由名"; LineEdit { text <=> B.route-name; enabled: !B.route-builtin; } }
+    Field { title: "父级编码"; LineEdit { text <=> B.route-parent; enabled: !B.route-builtin; } }
+    Field { title: "图标"; LineEdit { text <=> B.route-icon; } }
+    Field { title: "排序"; LineEdit { text <=> B.route-sort; } }
+    Field {
+        title: "最低级别";
+        ComboBox { model: ["用户", "管理员", "超级管理员"]; current-index <=> B.route-level; }
+    }
+    if B.route-kind == 0 : Field { title: "权限编码"; LineEdit { text <=> B.route-perm; enabled: !B.route-builtin; } }
+    Field {
+        title: "状态";
+        CheckBox { text: "启用"; checked <=> B.route-enabled; }
+        CheckBox { text: "隐藏菜单"; checked <=> B.route-hidden; }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}

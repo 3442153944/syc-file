@@ -37,6 +37,7 @@ const userAvatar = computed(() => avatarUrl(userInfo.value?.avatar))
 // 节点面板挂在 NodeSwitcher 内部（登录页也要用），齿轮图标通过 ref 复用它
 const nodeSwitcher = ref<InstanceType<typeof NodeSwitcher> | null>(null)
 const showSystemSettings = ref(false)
+const settingsTab = ref<'general' | 'about'>('general')
 
 function toggleTheme() {
   setThemePreference(isDark.value ? 'light' : 'dark')
@@ -105,8 +106,9 @@ const goPerson = () => router.push("/person/center")
 
 const userDropdownOptions: DropdownOption[] = [
   {label: '个人中心', key: 'center'},
+  {label: '关于私有云', key: 'about'},
   // 桌面端：日志窗口。Linux 不挂原生顶部菜单栏（GNOME + Wayland 下会让 GTK 栈溢出崩溃），入口放在这里
-  ...(isTauri() ? [{label: '关于私有云 / 检查更新', key: 'about'}, {label: '日志窗口', key: 'logs'}] : []),
+  ...(isTauri() ? [{label: '日志窗口', key: 'logs'}] : []),
   {label: '退出登录', key: 'logout'},
 ]
 
@@ -117,7 +119,10 @@ const openLogWindow = async () => {
 
 const handleUserDropdown = (key: string) => {
   if (key === 'center') goPerson()
-  else if (key === 'about') window.dispatchEvent(new Event('desktop-update-open'))
+  else if (key === 'about') {
+    settingsTab.value = 'about'
+    showSystemSettings.value = true
+  }
   else if (key === 'logs') openLogWindow()
   else if (key === 'logout') handleLogout()
 }
@@ -161,7 +166,8 @@ const handleMenuClick = (key: string) => {
       <div class="header-right">
         <!-- 网络节点指示器：小圆点显示当前节点通不通，点开可直接切换 -->
         <NodeSwitcher ref="nodeSwitcher"/>
-      <SystemSettings :show="showSystemSettings" @close="showSystemSettings = false"/>
+        <SystemSettings :show="showSystemSettings" :initial-tab="settingsTab"
+                        @close="showSystemSettings = false; settingsTab = 'general'"/>
         <div class="transfer-indicator" @click="goTransfers" title="传输列表">
           <n-badge :value="ind.count" :max="99" :show="ind.count > 0" type="error">
             <!-- 同步中：转圈 -->

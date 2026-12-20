@@ -1,0 +1,47 @@
+import { Theme } from "@ui/theme.slint";
+import { PlotBridge as P, PlotPoint } from "@ui/views/monitor/plot-bridge.slint";
+
+// 只有高亮点跟随鼠标，折线和填充由静态位图提供。
+export component PlotMarker inherits Rectangle {
+    in property <color> ink;
+    in property <bool> second;
+    in property <bool> inspecting;
+    in property <PlotPoint> point;
+    if root.inspecting || P.points.length == 1 : Rectangle {
+        width: Theme.rpx(8); height: self.width;
+        x: root.point.x * root.width - self.width / 2;
+        y: (1 - (root.second ? root.point.second : root.point.first)) * root.height - self.height / 2;
+        border-radius: self.width / 2;
+        border-width: Theme.rpx(2);
+        border-color: root.ink;
+        background: Theme.surface;
+    }
+}
+
+export component PlotLegend inherits HorizontalLayout {
+    in property <string> title;
+    in property <color> ink;
+    in property <string> value;
+    spacing: Theme.rpx(6);
+    Rectangle {
+        width: Theme.rpx(12);
+        Rectangle {
+            width: parent.width; height: Theme.rpx(2);
+            y: (parent.height - self.height) / 2;
+            background: root.ink;
+        }
+        Rectangle {
+            width: Theme.rpx(6); height: self.width;
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            border-radius: self.width / 2; background: root.ink;
+        }
+    }
+    Text {
+        text: root.title; color: Theme.muted; font-size: Theme.rpx(12);
+        vertical-alignment: center;
+    }
+    if root.value != "" : Text {
+        text: root.value; color: Theme.text; font-size: Theme.rpx(13); font-weight: 600;
+        horizontal-alignment: right; vertical-alignment: center; horizontal-stretch: 1;
+    }
+}

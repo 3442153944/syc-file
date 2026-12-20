@@ -15,7 +15,7 @@ export component Dashboard inherits Rectangle {
     private property <length> available: max(0, scroll.visible-width - 2 * inset);
     private property <int> columns: available >= Theme.rpx(880) ? 4 : available >= Theme.rpx(432) ? 2 : 1;
     private property <length> tile: (available - gap * (columns - 1)) / columns;
-    private property <length> card-height: Theme.rpx(120);
+    private property <length> card-height: Theme.rpx(96);
     private property <bool> actions: Overview.show-share || Overview.show-upload;
     private property <length> heading-height: Theme.rpx(narrow && actions ? 78 : 34);
     private property <length> stats-height: (card-height + gap) * (4 / columns) - gap;
@@ -56,7 +56,7 @@ export component Dashboard inherits Rectangle {
                     x: root.narrow ? 0 : parent.width - self.width;
                     y: root.narrow ? parent.height - self.height : 0;
                     spacing: Theme.rpx(12);
-                    if Overview.show-share : YlButton { text: "快捷分享"; icon: Icons.share; clicked => { root.select-page("QuickPaste"); } }
+                    if Overview.show-share : YlButton { text: "快捷分享"; icon: Icons.share; clicked => { root.select-page("quick-window"); } }
                     if Overview.show-upload : YlButton { text: "上传文件"; icon: Icons.upload; variant: YlButtonStyle.primary; clicked => { root.select-page("Upload"); } }
                 }
             }

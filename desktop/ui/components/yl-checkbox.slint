@@ -1,0 +1,74 @@
+import { Theme } from "@ui/theme.slint";
+import { Icons } from "@ui/assets/icons.slint";
+
+// 表格复用可见行时由数据模型持有勾选状态，防止点击写断绑定。普通表单直接双向绑定 checked。
+export component YlCheckbox inherits Rectangle {
+    in property <string> text;
+    in property <string> description: root.text;
+    in property <bool> enabled: true;
+    in property <bool> controlled;
+    in property <bool> partial;
+    in-out property <bool> checked;
+    callback toggled(bool);
+    private property <bool> filled: root.checked || root.partial;
+    private property <length> side: Theme.rpx(16);
+    height: Theme.rpx(28);
+    min-width: root.text == "" ? self.height : root.side + Theme.rpx(8) + caption.preferred-width;
+    preferred-width: self.min-width;
+    horizontal-stretch: 0;
+    opacity: root.enabled ? 1 : 0.5;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-label: root.description;
+    accessible-action-default => { root.toggle(); }
+    forward-focus: keys;
+    function toggle() {
+        if root.enabled {
+            let next = root.partial || !root.checked;
+            if !root.controlled { root.checked = next; }
+            root.toggled(next);
+        }
+    }
+    box := Rectangle {
+        width: root.side; height: root.side;
+        x: root.text == "" ? (root.width - self.width) / 2 : 0;
+        y: (root.height - self.height) / 2;
+        border-width: Theme.line; border-radius: Theme.rpx(3);
+        border-color: root.filled || hit.has-hover || keys.has-focus ? Theme.primary : Theme.muted;
+        background: root.filled ? Theme.primary : Theme.surface;
+        if keys.has-focus : Rectangle {
+            x: -Theme.rpx(3); y: self.x;
+            width: root.side - self.x * 2; height: self.width;
+            border-width: Theme.line; border-radius: Theme.rpx(5);
+            border-color: Theme.primary;
+        }
+        if root.checked && !root.partial : Image {
+            width: Theme.rpx(12); height: self.width;
+            source: Icons.check; colorize: Theme.on-brand; image-fit: contain;
+        }
+        if root.partial : Rectangle {
+            width: Theme.rpx(10); height: Theme.rpx(2); background: Theme.on-brand;
+        }
+    }
+    caption := Text {
+        x: root.side + Theme.rpx(8); width: self.preferred-width;
+        text: root.text; color: Theme.text; vertical-alignment: center;
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " {
+                if !event.repeat { root.toggle(); }
+                return accept;
+            }
+            return reject;
+        }
+    }
+    hit := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { keys.focus(); root.toggle(); }
+    }
+}

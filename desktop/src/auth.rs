@@ -1,5 +1,9 @@
 //! 登录、注册、初始化和重置密码。节点探测不携带任何账号信息，单独由 nodes 管理。
 use crate::{AppWindow, Context, avatar, menu};
+#[cfg(windows)]
+pub(crate) mod remember;
+#[cfg(windows)]
+mod vault;
 use serde_json::{Value, json};
 use slint::ComponentHandle;
 use sys_core::client_core::{
@@ -7,7 +11,7 @@ use sys_core::client_core::{
     api::{
         client::ApiClient,
         routes,
-        user::{api, params::LoginParams},
+        user::{api, params::LoginParams, response::UserInfo},
     },
 };
 
@@ -19,7 +23,7 @@ pub fn base(address: &str) -> Result<&str, String> {
 }
 
 enum ResultPage {
-    LoggedIn(ApiClient, String, Option<String>, menu::Menu),
+    LoggedIn(ApiClient, UserInfo, menu::Menu),
     Message(String),
 }
 
@@ -37,7 +41,7 @@ async fn submit(
         return Err("请输入用户名和密码".into());
     }
     let device = ctx.device_id();
-    let anonymous = ApiClient::new(server, "", &device);
+    let anonymous = crate::diagnostics::observe(ApiClient::new(server, "", &device));
     if mode == "登录" {
         let r = api::login(
             &anonymous,
@@ -55,15 +59,10 @@ async fn submit(
             .data
             .filter(|d| !d.token.is_empty())
             .ok_or("登录响应无效")?;
-        let client = ApiClient::new(server, &info.token, &device);
+        let client = crate::diagnostics::observe(ApiClient::new(server, &info.token, &device));
         // 先取得当前用户的菜单再发布会话，防止出现已登录却没有入口的空白窗口。
         let menus = menu::fetch(&client).await?;
-        return Ok(ResultPage::LoggedIn(
-            client,
-            info.user.username,
-            info.user.avatar,
-            menus,
-        ));
+        return Ok(ResultPage::LoggedIn(client, info.user, menus));
     }
     let (route, body) = match mode {
         "注册" => (
@@ -110,8 +109,16 @@ pub fn install(ui: &AppWindow, ctx: Context) {
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.set_busy(false);
                 match result {
-                    Ok(ResultPage::LoggedIn(api, user, picture, menus)) => {
-                        current.login(api, user.clone());
+                    Ok(ResultPage::LoggedIn(api, info, menus)) => {
+                        #[cfg(windows)]
+                        remember::save(&ui, &user, &password, &address);
+                        let user = info.username;
+                        let level = info.level.unwrap_or_default();
+                        current.login(api, user.clone(), info.avatar);
+                        crate::websocket::start(current.clone());
+                        crate::diagnostics::record("INFO", "会话", "已登录，菜单加载完成");
+                        crate::panels::set_actor(info.id, level);
+                        crate::library::spaces::set_actor(&ui, info.id, level);
                         ui.set_initials(
                             user.chars()
                                 .take(1)
@@ -120,16 +127,24 @@ pub fn install(ui: &AppWindow, ctx: Context) {
                                 .into(),
                         );
                         ui.set_username(user.into());
-                        avatar::load(&ui, &current, picture);
-                        menus.show(&ui);
+                        avatar::load(&ui, &current);
+                        menus.clone().show(&ui);
+                        crate::shell::remember_login(&ui, menus, info.id, level);
+                        crate::hotkey::login(&ui, info.quick_share_hotkey.as_deref().unwrap_or(""));
+                        crate::library::incoming::after_login(&ui);
+                        crate::update::login(current.clone());
                     }
                     Ok(ResultPage::Message(m)) => {
                         ui.set_mode("登录".into());
                         ui.set_notice(m.into());
+                        #[cfg(windows)]
+                        if mode == "重置密码" { remember::forget(&ui); }
                     }
                     Err(e) => ui.set_notice(e.into()),
                 }
             });
         });
     });
+    #[cfg(windows)]
+    remember::install(ui);
 }

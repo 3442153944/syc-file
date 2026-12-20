@@ -9,13 +9,36 @@ export function desktopVersionCode(version: string): number | null {
   return minor <= 99 && patch <= 99 && Number.isSafeInteger(code) ? code : null
 }
 
-/** Tauri 默认文件名包含版本和架构；没有识别到时保留手动输入。 */
+/** 只识别原生构建脚本产物，平台、架构和版本均从同一个本地文件名取得。 */
 export function inferDesktopArtifact(name: string) {
-  const version = /(?:^|[_-])(\d+\.\d+\.\d+)(?=[_-]|\.)/.exec(name)?.[1]
-  const lower = name.toLowerCase()
-  const arch = /(?:aarch64|arm64)/.test(lower) ? 'aarch64'
-    : /(?:amd64|x86_64|x64)/.test(lower) ? 'x86_64'
-    : /(?:i686|ia32|(?:^|[_-])x86(?:[_-]|\.))/.test(lower) ? 'i686' : undefined
-  const bundle = lower.endsWith('.exe') ? 'nsis' : lower.endsWith('.deb') ? 'deb' : lower.endsWith('.appimage') ? 'appimage' : undefined
-  return {version, arch, bundle}
+  const match = /^filesync-native_(\d+\.\d+\.\d+)_(x64-setup\.exe|arm64-setup\.exe|amd64\.deb|arm64\.deb)$/i.exec(name)
+  if (!match || !desktopVersionCode(match[1])) return null
+  const suffix = match[2].toLowerCase()
+  return {
+    version: match[1],
+    arch: suffix.startsWith('arm64') ? 'aarch64' : 'x86_64',
+    bundle: suffix.endsWith('.exe') ? 'slint-nsis' : 'slint-deb',
+  }
+}
+
+/** Web 预检签名格式和受信注释。实际文件验签由持有发布公钥的服务端执行。 */
+export function releaseSignature(raw: string, name: string, platform: ReleasePlatform): string {
+  const artifact = inferDesktopArtifact(name)
+  if (!artifact || platform !== (artifact.bundle === 'slint-nsis' ? 'windows' : 'linux')) {
+    throw new Error('请选择与平台匹配的 filesync-native 安装包')
+  }
+  try {
+    const sig = raw.trim()
+    const encoded = sig.startsWith('untrusted comment:') ? btoa(Array.from(new TextEncoder().encode(raw), b => String.fromCharCode(b)).join('')) : sig
+    if (encoded.length > 16384) throw Error()
+    const lines = atob(encoded).trimEnd().split(/\r?\n/)
+    if (lines.length !== 4 || !lines[0].startsWith('untrusted comment:')) throw Error()
+    const packet = atob(lines[1])
+    if (packet.length !== 74 || !packet.startsWith('ED') || atob(lines[3]).length !== 64) throw Error()
+    const expected = ['filesync-native', artifact.bundle, platform, artifact.arch, artifact.version].join('|')
+    if (lines[2] !== 'trusted comment: ' + expected) throw Error()
+    return encoded
+  } catch {
+    throw new Error('需要匹配当前安装包、平台、架构和版本的新版 .sig 签名')
+  }
 }

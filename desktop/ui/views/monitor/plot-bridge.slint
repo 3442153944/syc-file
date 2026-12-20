@@ -1,0 +1,18 @@
+import { ProcessLayer } from "@ui/views/monitor/system-bridge.slint";
+
+// x 是真实时间在查询区间内的占比；两个纵坐标共用一把刻度尺。
+export struct PlotPoint {
+    x: float, first: float, second: float,
+    stamp: string, first-label: string, second-label: string,
+}
+
+export global PlotBridge {
+    in-out property <int> days: 1;
+    in property <bool> percent: true;
+    in property <[PlotPoint]> points;
+    in property <[string]> times;
+    in property <[string]> levels;
+    pure callback raster(int, int, float, [PlotPoint], [ProcessLayer], [color]) -> image;
+    pure callback nearest(float) -> int;
+    callback range-changed(int);
+}

@@ -1,6 +1,6 @@
 import { Theme } from "@ui/theme.slint";
 
-export enum YlButtonStyle { standard, primary, danger, link, icon-only, flat, tab }
+export enum YlButtonStyle { standard, primary, danger, link, icon-only, flat, tab, navigation }
 
 // 页面负责文案、业务可用条件和回调。尺寸、配色和所有输入方式在这里统一处理。
 export component YlButton inherits Rectangle {
@@ -9,6 +9,7 @@ export component YlButton inherits Rectangle {
     in property <bool> trailing-icon;
     in property <YlButtonStyle> variant: YlButtonStyle.standard;
     in property <bool> enabled: true;
+    in property <bool> focusable: true;
     in property <bool> loading;
     in property <bool> block;
     in property <bool> large;
@@ -31,11 +32,12 @@ export component YlButton inherits Rectangle {
         : root.icon-only ? Theme.muted : Theme.text;
     private property <length> icon-size: Theme.rpx(root.link ? 13 : 18);
     private property <length> icon-gap: root.icon.width > 0 && root.text != "" ? Theme.rpx(6) : 0;
-    private property <length> content-size: caption.preferred-width + root.icon-gap
+    // 空文本也可能有字形测量宽度，纯图标按钮只按图片自身尺寸居中。
+    private property <length> content-size: (root.text == "" ? 0 : caption.preferred-width) + root.icon-gap
         + (root.icon.width > 0 ? root.icon-size : 0);
 
     height: Theme.rpx(root.large ? 40 : root.link ? 24 : 34);
-    min-width: root.icon-only ? Theme.rpx(34) : root.content-size + (root.link || root.tab ? 0 : Theme.rpx(24));
+    min-width: root.icon-only ? self.height : root.content-size + (root.link || root.tab ? 0 : Theme.rpx(24));
     preferred-width: self.min-width;
     horizontal-stretch: root.block ? 1 : 0;
     border-radius: Theme.rpx(6);
@@ -43,6 +45,7 @@ export component YlButton inherits Rectangle {
     border-color: keys.has-focus ? Theme.primary : root.highlighted ? root.ink : Theme.border;
     background: root.primary ? (root.highlighted ? Theme.brand : Theme.primary)
         : root.tab ? transparent
+        : root.variant == YlButtonStyle.navigation ? (root.highlighted ? Theme.soft : transparent)
         : root.highlighted || root.selected ? Theme.soft
         : root.outlined || root.surface ? Theme.surface : transparent;
     opacity: !root.available ? 0.5 : hit.pressed ? 0.78 : 1;
@@ -70,7 +73,8 @@ export component YlButton inherits Rectangle {
         source: root.icon;
         width: root.icon-size;
         height: self.width;
-        x: root.trailing-icon ? caption.x + caption.width + root.icon-gap : (root.width - root.content-size) / 2;
+        x: root.text == "" ? (root.width - self.width) / 2
+            : root.trailing-icon ? caption.x + caption.width + root.icon-gap : (root.width - root.content-size) / 2;
         y: (root.height - self.height) / 2;
         image-fit: contain;
         colorize: root.ink;
@@ -84,6 +88,8 @@ export component YlButton inherits Rectangle {
     @children
     keys := FocusScope {
         enabled: root.available;
+        focus-on-tab-navigation: root.focusable;
+        focus-on-click: root.focusable;
         key-pressed(event) => {
             if event.text == Key.Return || event.text == " " {
                 root.activate();

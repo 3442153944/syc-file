@@ -127,7 +127,7 @@ impl Wire {
             .header("Device-Id", &self.device))
     }
     async fn json(&self, req: reqwest::RequestBuilder) -> Result<Response<Value>> {
-        let mut r = req.send().await.map_err(|_| "连接失败或超时")?;
+        let mut r = crate::client_core::api::debug::send(req).await.map_err(|_| "连接失败或超时")?;
         if r.status() == 401 {
             self.expired.notify_one();
         }
@@ -141,6 +141,7 @@ impl Wire {
             }
             data.extend_from_slice(&b)
         }
+        if let Ok(text) = std::str::from_utf8(&data) { crate::client_core::api::debug::log_text("同步", text); }
         let response: Response<Value> =
             serde_json::from_slice(&data).map_err(|_| "同步响应格式错误")?;
         if response.code == 401 {
@@ -174,10 +175,10 @@ impl Wire {
         if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("缺少有效文件哈希".into());
         }
-        let mut r = self
+        let mut r = crate::client_core::api::debug::send(self
             .build(&self.base, "file/download", true)?
             .query(&[("path", dir), ("name", name), ("device_id", &self.device)])
-            .send()
+            )
             .await
             .map_err(|_| "下载连接失败")?;
         if r.status() != 200 {

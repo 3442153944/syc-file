@@ -5,6 +5,10 @@
 
 use futures_util::future::BoxFuture;
 use std::sync::Arc;
+#[path = "http_observer.rs"]
+mod http_observer;
+pub use http_observer::HttpEvent;
+use http_observer::{DebugObserver, Observer, Trace};
 
 /// 宿主在构造客户端时注入节点监控策略，上传会话可固定原有线路。
 pub trait NodeMonitor: Send + Sync {
@@ -51,6 +55,8 @@ pub struct ApiClient {
     /// 宿主可注入节点监听器。切节点会让在途请求立刻返回
     /// NODE_SWITCHED，无需等待 TCP 超时。
     monitor: Option<Arc<dyn NodeMonitor>>,
+    observer: Option<Observer>,
+    debug_observer: Option<DebugObserver>,
 }
 
 /// 节点切换导致请求被主动放弃时的错误文案。调用方（尤其是重试逻辑）可以据此
@@ -82,6 +88,8 @@ impl ApiClient {
             token: token.to_string(),
             device_id: device_id.to_string(),
             monitor: None,
+            observer: None,
+            debug_observer: None,
         }
     }
 
@@ -90,15 +98,41 @@ impl ApiClient {
     async fn exec<T: DeserializeOwned>(
         &self,
         req: RequestBuilder,
+        method: &'static str,
+        path: &str,
+        source: &'static str,
     ) -> Result<ApiResponse<T>, String> {
+        self.exec_with_fields(req, method, path, source, None).await
+    }
+
+    async fn exec_with_fields<T: DeserializeOwned>(
+        &self,
+        req: RequestBuilder,
+        method: &'static str,
+        path: &str,
+        source: &'static str,
+        fields: Option<&serde_json::Value>,
+    ) -> Result<ApiResponse<T>, String> {
+        let mut trace = Trace::begin(
+            self.observer.as_ref(), self.debug_observer.as_ref(), source, method, path,
+        );
+        // 流式请求体不能克隆。只构造一次，观察元数据后交给原客户端发送。
+        let (client, request) = req.build_split();
+        if let Ok(request) = &request {
+            trace.request(request, fields);
+        }
+        let send = async move { client.execute(request?).await };
         let Some(monitor) = &self.monitor else {
-            return send_and_parse(req.send().await).await;
+            return send_and_parse(send.await, &mut trace).await;
         };
         tokio::select! {
             biased;
             // 先看有没有切节点：切了就没必要再等这条注定打在旧地址上的请求
-            _ = monitor.switched() => Err(NODE_SWITCHED.to_string()),
-            sent = req.send() => {
+            _ = monitor.switched() => {
+                trace.failed("节点切换");
+                Err(NODE_SWITCHED.to_string())
+            },
+            sent = send => {
                 if let Err(e) = &sent {
                     // 只有连不上/超时/TLS 这类传输层错误才值得怀疑节点；
                     // HTTP 5xx 说明链路是通的，换节点解决不了问题
@@ -113,13 +147,25 @@ impl ApiClient {
                         monitor.transport_failure(reason);
                     }
                 }
-                send_and_parse(sent).await
+                send_and_parse(sent, &mut trace).await
             }
         }
     }
 
     fn url(&self, path: &str) -> String {
         format!("{}{}", self.base_url, path)
+    }
+
+    /// 仅观察此客户端及其后续克隆。回调在发起请求的线程执行，宿主应尽快入队返回。
+    pub fn with_http_observer(mut self, observer: impl Fn(HttpEvent) + Send + Sync + 'static) -> Self {
+        self.observer = Some(Arc::new(observer));
+        self
+    }
+
+    /// 调试独立于摘要事件；未设置时不格式化参数、不复制响应头。
+    pub fn with_debug_observer(mut self, callback: impl Fn(String) + Send + Sync + 'static) -> Self {
+        self.debug_observer = Some(Arc::new(callback));
+        self
     }
 
     pub fn with_node_monitor(mut self, monitor: impl NodeMonitor + 'static) -> Self {
@@ -153,6 +199,48 @@ impl ApiClient {
         self.base_url.trim_end_matches("/v1")
     }
 
+    /// 更新检查与安装包共用登录信息，单独禁止重定向和明文连接，不改变其他业务请求。
+    #[cfg(feature = "desktop_update")]
+    pub(in crate::client_core) fn update_channel(&self) -> Result<Self, String> {
+        let base = reqwest::Url::parse(&self.base_url).map_err(|_| "更新节点地址无效")?;
+        if base.scheme() != "https" || !base.username().is_empty() || base.password().is_some()
+            || base.query().is_some() || base.fragment().is_some()
+        {
+            return Err("请先选择 HTTPS 节点再检查更新".into());
+        }
+        if self.token.is_empty() { return Err("请登录后再检查更新".into()); }
+        let mut channel = self.clone();
+        channel.client = Client::builder().https_only(true).http1_only()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(15))
+            .read_timeout(Duration::from_secs(60))
+            .build().map_err(|_| "更新客户端初始化失败")?;
+        Ok(channel)
+    }
+
+    #[cfg(feature = "desktop_update")]
+    pub(in crate::client_core) async fn download_update(&self, id: u64) -> Result<Response, String> {
+        if id == 0 { return Err("安装包编号无效".into()); }
+        let channel = self.update_channel()?;
+        let request = channel.client.get(channel.url(&format!("/update/package/{id}")))
+            .header("Token", &channel.token)
+            .header("Device-Id", &channel.device_id)
+            .header(reqwest::header::ACCEPT_ENCODING, "identity");
+        let response = super::debug::send(request).await.map_err(|_| "更新包连接失败")?;
+        if response.status() != reqwest::StatusCode::OK {
+            return Err(format!("更新包请求失败（HTTP {}）", response.status().as_u16()));
+        }
+        Ok(response)
+    }
+
+    /// 桌面推送沿用当前节点和登录身份，宿主无需取得会话凭证。
+    pub async fn connect_desktop_ws(
+        &self,
+        info: &serde_json::Value,
+    ) -> Result<crate::client_core::sync::Socket, String> {
+        crate::client_core::sync::desktop_connect(self.server_url(), &self.token, &self.device_id, info).await
+    }
+
     /// 仅允许核心内部的下载执行器取得当前客户端绑定的凭证和设备标识。
     pub(in crate::client_core) fn download_identity(&self) -> (&str, &str) {
         (&self.token, &self.device_id)
@@ -160,23 +248,42 @@ impl ApiClient {
 
     /// 分享下载为公开接口。只读取一个字节的响应头，确认入口不是404，不搬运整份文件。
     pub async fn probe_share_url(&self, url: &str) -> Result<(), String> {
-        let response = self
+        let mut trace = Trace::begin(
+            self.observer.as_ref(), self.debug_observer.as_ref(),
+            "分享探测", "GET", "/file/share-link/download/{code}",
+        );
+        let (client, request) = self
             .client
             .get(url)
             .header("Range", "bytes=0-0")
             .timeout(Duration::from_secs(5))
-            .send()
+            .build_split();
+        let request = request.map_err(|err| {
+            trace.transport_error(&err);
+            err.without_url().to_string()
+        })?;
+        trace.request(&request, None);
+        let response = client.execute(request)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| {
+                trace.transport_error(&e);
+                e.without_url().to_string()
+            })?;
+        trace.status(response.status().as_u16());
+        trace.response(response.headers(), "");
         match response.status().as_u16() {
             200 | 206
                 if response
                     .headers()
                     .contains_key(reqwest::header::CONTENT_DISPOSITION) =>
             {
+                trace.finish(None, None);
                 Ok(())
             }
-            status => Err(format!("分享入口 HTTP {status}")),
+            status => {
+                trace.failed("分享入口不可用");
+                Err(format!("分享入口 HTTP {status}"))
+            }
         }
     }
 
@@ -194,7 +301,7 @@ impl ApiClient {
         if let Some(p) = params {
             req = req.query(p);
         }
-        self.exec(req).await
+        self.exec(req, "GET", path, "ApiClient").await
     }
 
     /// POST JSON 请求
@@ -209,7 +316,7 @@ impl ApiClient {
             .header("Token", &self.token)
             .header("Device-Id", &self.device_id)
             .json(body);
-        self.exec(req).await
+        self.exec(req, "POST", path, "ApiClient").await
     }
 
     /// POST 无 body
@@ -222,7 +329,7 @@ impl ApiClient {
             .post(self.url(path))
             .header("Token", &self.token)
             .header("Device-Id", &self.device_id);
-        self.exec(req).await
+        self.exec(req, "POST", path, "ApiClient").await
     }
 
     /// PUT JSON 请求
@@ -237,7 +344,7 @@ impl ApiClient {
             .header("Token", &self.token)
             .header("Device-Id", &self.device_id)
             .json(body);
-        self.exec(req).await
+        self.exec(req, "PUT", path, "ApiClient").await
     }
 
     /// DELETE 请求
@@ -247,7 +354,7 @@ impl ApiClient {
             .delete(self.url(path))
             .header("Token", &self.token)
             .header("Device-Id", &self.device_id);
-        self.exec(req).await
+        self.exec(req, "DELETE", path, "ApiClient").await
     }
 
     /// POST multipart 请求（文件上传专用）
@@ -256,13 +363,23 @@ impl ApiClient {
         path: &str,
         form: multipart::Form,
     ) -> Result<ApiResponse<T>, String> {
+        self.post_multipart_with_fields(path, form, serde_json::Value::Null).await
+    }
+
+    /// multipart 是一次性流。调用方另传文本字段或文件长度等元数据，禁止传文件内容。
+    pub async fn post_multipart_with_fields<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        form: multipart::Form,
+        fields: serde_json::Value,
+    ) -> Result<ApiResponse<T>, String> {
         let req = self
             .client
             .post(self.url(path))
             .header("Token", &self.token)
             .header("Device-Id", &self.device_id)
             .multipart(form);
-        self.exec(req).await
+        self.exec_with_fields(req, "POST", path, "表单上传", Some(&fields)).await
     }
 
     /// POST 裸字节 body + query string（分片上传专用：upload_id/index 走 query，
@@ -284,7 +401,7 @@ impl ApiClient {
         for (k, v) in params {
             req = req.query(&[(*k, *v)]);
         }
-        self.exec(req).await
+        self.exec(req, "POST", path, "分片上传").await
     }
 
     /// POST 裸字节到**指定节点入口**（多路径上传专用：探测与分片必须落在 planner 指定的
@@ -338,17 +455,27 @@ impl ApiClient {
         #[cfg(windows)]
         if path == "/file/upload/chunk" {
             if let Some(pool) = &self.upload_pool {
-                let request = req.build().map_err(|e| e.to_string())?;
+                let mut trace = Trace::begin(
+                    self.observer.as_ref(), self.debug_observer.as_ref(), "上传池", "POST", path,
+                );
+                let request = req.build().map_err(|e| {
+                    trace.transport_error(&e);
+                    e.without_url().to_string()
+                })?;
+                trace.request(&request, None);
                 let limit = timeout.unwrap_or(Duration::from_secs(60));
                 return tokio::time::timeout(limit, async {
-                    let response = pool.send(request).await?;
-                    send_and_parse(Ok(response)).await
+                    let response = pool.send(request).await.inspect_err(|_| trace.failed("上传池发送失败"))?;
+                    send_and_parse(Ok(response), &mut trace).await
                 })
                 .await
-                .map_err(|_| "上传请求超时".to_string())?;
+                .map_err(|_| {
+                    trace.failed("上传请求超时");
+                    "上传请求超时".to_string()
+                })?;
             }
         }
-        self.exec(req).await
+        self.exec(req, "POST", path, "上传线路").await
     }
 
     /// 上传会话控制指令通过仍可达的入口发送，不能依赖已经断开的分片入口。
@@ -376,7 +503,7 @@ impl ApiClient {
             .header("Device-Id", &self.device_id)
             .timeout(timeout)
             .json(body);
-        self.exec(req).await
+        self.exec(req, "POST", path, "上传控制").await
     }
 
     /// 构建带 token 的完整 GET URL（用于下载、WS 等 token 需放 query string 的场景）
@@ -419,18 +546,34 @@ pub fn staged_body(data: Vec<u8>, notify: Box<dyn Fn(bool) + Send + Sync>) -> re
 
 async fn send_and_parse<T: DeserializeOwned>(
     result: Result<Response, reqwest::Error>,
+    trace: &mut Trace<'_>,
 ) -> Result<ApiResponse<T>, String> {
     match result {
         Ok(resp) => {
             let status = resp.status();
-            let text = resp.text().await.map_err(|e| e.to_string())?;
+            trace.status(status.as_u16());
+            let headers = trace.debugging().then(|| resp.headers().clone());
+            let text = resp.text().await.map_err(|e| {
+                if let Some(headers) = &headers { trace.response(headers, ""); }
+                trace.failed(if e.is_timeout() { "响应超时" } else { "读取响应失败" });
+                e.without_url().to_string()
+            })?;
+            if let Some(headers) = &headers { trace.response(headers, &text); }
             if !status.is_success() && status.as_u16() != 200 {
+                trace.response_error(&text, "HTTP 状态异常");
                 return Err(format!("HTTP {}", status));
             }
-            serde_json::from_str::<ApiResponse<T>>(&text)
-                .map_err(|e| format!("JSON 解析失败: {} 行 {} 列", e.line(), e.column()))
+            let result = serde_json::from_str::<ApiResponse<T>>(&text).map_err(|e| {
+                trace.response_error(&text, "响应解析失败");
+                format!("JSON 解析失败: {} 行 {} 列", e.line(), e.column())
+            })?;
+            trace.finish(Some(result.code), (!result.is_ok()).then_some("业务失败"));
+            Ok(result)
         }
-        Err(e) => Err(e.without_url().to_string()),
+        Err(e) => {
+            trace.transport_error(&e);
+            Err(e.without_url().to_string())
+        }
     }
 }
 
@@ -465,11 +608,19 @@ mod tests {
 
     #[tokio::test]
     async fn switch_cancels_regular_requests_but_upload_remains_pinned() {
-        let client = ApiClient::new("http://127.0.0.1:1/", "", "").with_node_monitor(Switched);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let client = ApiClient::new("http://127.0.0.1:1/", "", "")
+            .with_node_monitor(Switched)
+            .with_http_observer(move |event| { let _ = tx.send(event); });
         let result = client.get::<serde_json::Value>("/ping", None).await;
         assert_eq!(result.unwrap_err(), NODE_SWITCHED);
         assert!(client.for_upload_session().monitor.is_none());
         assert!(client.monitor.is_some());
+        let events: Vec<_> = rx.try_iter().collect();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].id, events[1].id);
+        assert_eq!(events[1].failure, Some("节点切换"));
+        assert!(events[1].status.is_none());
     }
 
     #[tokio::test]

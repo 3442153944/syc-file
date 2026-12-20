@@ -61,6 +61,7 @@ pub async fn ping_url(server_url: &str) -> Result<(u64, PingData), String> {
         return Err(format!("HTTP {}", status.as_u16()));
     }
     let text = resp.text().await.unwrap_or_default();
+    super::debug::log_text("ping", &text);
     #[derive(Deserialize)]
     struct Envelope {
         code: i32,
@@ -90,7 +91,7 @@ async fn send_probe(
     method: reqwest::Method,
     url: &str,
 ) -> Result<reqwest::Response, String> {
-    client.request(method, url).send().await.map_err(|e| {
+    super::debug::send(client.request(method, url)).await.map_err(|e| {
         if e.is_timeout() {
             "探测超时".to_string()
         } else if e.is_connect() {

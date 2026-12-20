@@ -1,0 +1,79 @@
+import { Theme } from "@ui/theme.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+
+export global HotkeyBridge {
+    in-out property <bool> supported;
+    in-out property <bool> busy;
+    in-out property <string> saved;
+    in-out property <string> active;
+    in-out property <string> status;
+    pure callback label(string) -> string;
+    pure callback encode(string, int) -> string;
+    callback save(string);
+    callback disable();
+}
+
+// 录制区域独立持有焦点，切换设置页后未保存的组合不影响全局注册。
+export component HotkeySettings inherits VerticalLayout {
+    private property <bool> recording;
+    private property <string> draft: HotkeyBridge.saved;
+    spacing: Theme.rpx(5);
+    HorizontalLayout {
+        height: Theme.rpx(34);
+        spacing: Theme.rpx(6);
+        recorder := FocusScope {
+            min-width: 0;
+            horizontal-stretch: 1;
+            focus-on-click: false;
+            changed has-focus => { if !self.has-focus { root.recording = false; } }
+            key-pressed(event) => {
+                if !root.recording { return reject; }
+                if event.repeat { return accept; }
+                if event.text == Key.Escape {
+                    root.recording = false;
+                    return accept;
+                }
+                let bits = (event.modifiers.control ? 1 : 0) + (event.modifiers.shift ? 2 : 0)
+                    + (event.modifiers.alt ? 4 : 0) + (event.modifiers.meta ? 8 : 0);
+                let code = HotkeyBridge.encode(event.text, bits);
+                if code != "" {
+                    root.draft = code;
+                    root.recording = false;
+                    HotkeyBridge.status = "点击保存后生效";
+                }
+                return accept;
+            }
+            Text {
+                text: root.recording ? "请按组合键…" : HotkeyBridge.label(root.draft);
+                color: root.recording ? Theme.primary : Theme.text;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+        YlButton {
+            text: root.recording ? "取消" : "录制";
+            enabled: !HotkeyBridge.busy;
+            clicked => {
+                root.recording = !root.recording;
+                if root.recording { recorder.focus(); }
+            }
+        }
+        YlButton {
+            text: "保存"; variant: YlButtonStyle.primary;
+            loading: HotkeyBridge.busy;
+            enabled: !root.recording && root.draft != "";
+            clicked => { HotkeyBridge.save(root.draft); }
+        }
+        YlButton {
+            text: "本次停用";
+            enabled: !HotkeyBridge.busy && !root.recording && HotkeyBridge.active != "";
+            clicked => { HotkeyBridge.disable(); }
+        }
+    }
+    if !root.recording && HotkeyBridge.status != "" : Text {
+        text: HotkeyBridge.status;
+        color: Theme.muted;
+        font-size: Theme.rpx(12);
+        wrap: word-wrap;
+    }
+}

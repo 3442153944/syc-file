@@ -1,10 +1,12 @@
 // 首页只负责工作区布局，顶栏和各业务页面自行管理内部交互。
-import { Theme } from "@ui/theme.slint";
+import { YlMessage } from "@ui/components/yl-message.slint";
+import { QuickPaste } from "@ui/views/share/quick-paste.slint";
 import { Navigation, Group, Entry } from "@ui/home/components/navigation.slint";
 import { Dashboard } from "@ui/views/dashboard/index.slint";
 import { Overview } from "@ui/views/dashboard/bridge.slint";
 import { LibraryPage } from "@ui/library/index.slint";
 import { PanelsPage } from "@ui/panels/index.slint";
+import { PersonalCenter } from "@ui/views/person/personal-center.slint";
 export { Entry, Group }
 
 export component Home inherits Rectangle {
@@ -14,7 +16,7 @@ export component Home inherits Rectangle {
     in property <[Group]> menus;
     in property <string> page;
     in property <bool> library;
-    in property <string> selected-group;
+    in property <int> selected-group: -1;
     in property <int> scheme;
     in property <[Entry]> account-entries;
     in property <image> avatar;
@@ -24,25 +26,17 @@ export component Home inherits Rectangle {
         y: nav.bar-height;
         height: root.height - self.y;
         width: root.width;
-        if root.notice != "" : Rectangle {
-            height: Theme.rpx(34);
-            background: Theme.soft;
-            Text {
-                x: Theme.rpx(16);
-                width: parent.width - 2 * self.x;
-                color: Theme.text;
-                text: root.notice;
-                overflow: elide;
-                vertical-alignment: center;
-            }
-            TouchArea { clicked => { root.notice = ""; } }
-        }
         Rectangle {
             vertical-stretch: 1;
             clip: true;
             if root.page == "Dashboard" : Dashboard { select-page(p) => { root.action(p); } }
-            if root.library : LibraryPage { page: root.page; }
-            if !root.library && root.page != "Dashboard" && root.page != "" : PanelsPage { page: root.page; }
+            if root.page == "QuickPaste" : QuickPaste {}
+            if root.library && root.page != "QuickPaste" : LibraryPage { page: root.page; }
+            if root.page == "PersonalCenter" : PersonalCenter { current-avatar: root.avatar; }
+            if !root.library && root.page != "PersonalCenter" && root.page != "Dashboard" && root.page != "" : PanelsPage {
+                page: root.page;
+                back-to-profile => { root.action("PersonalCenter"); }
+            }
         }
     }
     nav := Navigation {
@@ -60,4 +54,5 @@ export component Home inherits Rectangle {
         transfers: Overview.show-transfers;
         action(name) => { root.action(name); }
     }
+    if root.notice != "" : YlMessage { available: root.width; message <=> root.notice; }
 }

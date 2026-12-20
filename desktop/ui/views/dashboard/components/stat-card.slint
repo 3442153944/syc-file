@@ -21,8 +21,18 @@ export component StatCard inherits Card {
                     : root.kind == 2 ? Icons.sync : Icons.done;
             }
         }
-        Text { text: root.value; color: Theme.text; font-weight: 600; font-size: Theme.rpx(28); overflow: elide; }
-        Text { text: root.hint; color: Theme.muted; font-size: Theme.rpx(12); overflow: elide; }
+        HorizontalLayout {
+            spacing: Theme.rpx(6);
+            Text {
+                text: root.value; color: Theme.text; font-weight: 600;
+                font-size: Theme.rpx(26); overflow: elide; vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if root.hint != "" : Text {
+                text: root.hint; color: Theme.muted; font-size: Theme.rpx(12);
+                overflow: elide; vertical-alignment: center;
+            }
+        }
     }
     hit := TouchArea { enabled: root.clickable; mouse-cursor: pointer; clicked => { root.clicked(); } }
 }

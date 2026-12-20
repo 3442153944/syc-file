@@ -84,14 +84,8 @@ impl Monitor {
             self.recent.clear();
         }
         b.set_watching(self.watcher.is_some());
-        let desc = if self.watcher.is_some() {
-            "正在递归监听，保留最近 200 条变更，仅在本地记录"
-        } else {
-            "选择目录后手动开始监听，退出登录自动停止"
-        };
         let mut grid = Grid::new(
             "目录监听",
-            desc,
             &[("已运行", 130), ("操作", 120), ("路径", 480)],
         );
         grid.local = if action.starts_with("open:") {

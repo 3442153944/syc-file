@@ -42,9 +42,3 @@ export interface ReleaseListData {
   list: AppRelease[]
   total: number
 }
-
-export interface CheckResult {
-  has_update: boolean
-  mandatory?: boolean
-  release?: AppRelease
-}

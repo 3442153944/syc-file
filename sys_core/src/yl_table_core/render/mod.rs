@@ -50,6 +50,7 @@ pub struct TableRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     view: wgpu::TextureView,
+    clear: wgpu::Color,
     pipeline: wgpu::RenderPipeline,
     arrows: arrows::Arrows,
     images: wgpu::BindGroup,
@@ -121,6 +122,7 @@ impl TableRenderer {
                 dimension: wgpu::TextureDimension::D2,
                 format: Self::FORMAT,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::COPY_SRC
                     | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
@@ -166,6 +168,7 @@ impl TableRenderer {
             device,
             queue,
             view,
+            clear: wgpu::Color::WHITE,
             pipeline,
             images,
             ratios: vec![],
@@ -229,6 +232,18 @@ impl TableRenderer {
     }
     pub fn view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+    // 更换整张表时重置旧单元格，保留管线、字体和 GPU 资源。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn reset_surface(&mut self, clear: [u8; 3]) {
+        let [r, g, b] = clear.map(|c| f64::from(c) / 255.);
+        self.clear = wgpu::Color { r, g, b, a: 1. };
+        self.geometry = None;
+        self.first = true;
+        self.cells.clear();
+        self.dirty.clear();
+        self.overflow.clear();
+        self.clock.invalidate();
     }
     pub fn pending_cells(&self) -> usize {
         self.dirty.len()
@@ -346,9 +361,18 @@ impl TableRenderer {
     /// 只为已变化的单元格准备字形。所有背景实例先合批覆盖旧内容，文字再按格裁剪。
     /// 未通过限帧检查或处于空闲状态时，直接返回调度结果，不分配缓冲区。
     pub fn render(&mut self, now: Duration) -> Result<Decision, String> {
+        self.render_with_output(now, |_, _| {}).map(|(decision, _)| decision)
+    }
+
+    /// 让像素宿主把纹理复制追加到绘制指令中，共用一次 GPU 提交。
+    pub(super) fn render_with_output(
+        &mut self,
+        now: Duration,
+        output: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::Texture),
+    ) -> Result<(Decision, Option<wgpu::SubmissionIndex>), String> {
         let decision = self.poll(now);
         if decision != Decision::Redraw {
-            return Ok(decision);
+            return Ok((decision, None));
         }
         let [width, height] = self.size;
         let mut rects = Vec::with_capacity(self.dirty.len());
@@ -663,12 +687,7 @@ impl TableRenderer {
         {
             // 首帧清空整张纹理。后续必须 Load，交换链的下一张纹理无法保证保留旧画面。
             let load = if self.first {
-                wgpu::LoadOp::Clear(wgpu::Color {
-                    r: 1.,
-                    g: 1.,
-                    b: 1.,
-                    a: 1.,
-                })
+                wgpu::LoadOp::Clear(self.clear)
             } else {
                 wgpu::LoadOp::Load
             };
@@ -709,12 +728,13 @@ impl TableRenderer {
                     .map_err(|e| e.to_string())?;
             }
         }
-        self.queue.submit([encoder.finish()]);
+        output(&mut encoder, self.view.texture());
+        let submitted = self.queue.submit([encoder.finish()]);
         self.atlas.trim();
         self.layouts.trim(self.cells.len());
         self.first = false;
         self.dirty.clear();
         self.clock.submitted(now);
-        Ok(Decision::Redraw)
+        Ok((Decision::Redraw, Some(submitted)))
     }
 }

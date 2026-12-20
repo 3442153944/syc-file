@@ -1,0 +1,39 @@
+import { AuthForm } from "@ui/auth/components/form.slint";
+import { AuthField } from "@ui/auth/components/field.slint";
+
+export component RegisterForm inherits AuthForm {
+    title: "注册";
+    clear-fields => { password.reset(); confirmation.reset(); email.reset(); }
+    confirm => {
+        if password.text != confirmation.text {
+            root.validation = "两次输入的密码不一致";
+            confirmation.focus();
+            return;
+        }
+        root.send(password.text, email.text);
+    }
+
+    account := AuthField {
+        label: "用户名"; hint: "请输入用户名";
+        text <=> root.username; enabled: !root.busy;
+        accepted => { email.focus(); }
+    }
+    Rectangle { vertical-stretch: 22; }
+    email := AuthField {
+        label: "邮箱（可选）"; hint: "请输入邮箱";
+        enabled: !root.busy;
+        accepted => { password.focus(); }
+    }
+    Rectangle { vertical-stretch: 22; }
+    password := AuthField {
+        label: "密码"; hint: "请输入密码";
+        secret: true; enabled: !root.busy;
+        accepted => { confirmation.focus(); }
+    }
+    Rectangle { vertical-stretch: 22; }
+    confirmation := AuthField {
+        label: "确认密码"; hint: "请再次输入密码";
+        secret: true; enabled: !root.busy;
+        accepted => { root.confirm(); }
+    }
+}

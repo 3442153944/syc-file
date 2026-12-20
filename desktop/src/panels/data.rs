@@ -30,7 +30,7 @@ pub fn paged(page: &str) -> bool {
             | "DshTokenManage"
             | "VpsNodeManage"
             | "CacheManage"
-            | "PersonalCenter"
+            | "LoginDevices"
             | "DeviceManage"
             | "OperationLogs"
             | "Alerts"
@@ -44,6 +44,7 @@ pub async fn fetch(
     number: i32,
     key: &str,
     platform: &str,
+    days: i32,
 ) -> Result<Snapshot, String> {
     let mut params = HashMap::new();
     let mut metrics = Vec::new();
@@ -69,8 +70,7 @@ pub async fn fetch(
         "DshTokenManage" => "/admin/dsh/tokens",
         "Mesh" => "/vpn/admin/overview",
         "CacheManage" => "/admin/quick-share",
-        "System" => "/monitor/system",
-        "Processes" => {
+        "Processes" | "DiskIO" => {
             params.insert("latest", "1".into());
             "/monitor/processes"
         }
@@ -83,12 +83,12 @@ pub async fn fetch(
             "/monitor/alerts"
         }
         "CpuHistory" | "NetHistory" => {
-            params.insert("days", "1".into());
+            params.insert("days", days.to_string());
             "/monitor/history"
         }
         "Network" => "/monitor/network",
         "OperationLogs" => "/admin/logs",
-        "PersonalCenter" | "DeviceManage" => "/devices",
+        "LoginDevices" | "DeviceManage" => "/devices",
         "ClipboardSync" => {
             params.insert("limit", "50".into());
             "/clipboard/history"
@@ -112,25 +112,12 @@ pub async fn fetch(
                 ],
             });
         }
-        "EditProfile" | "QuickShareSettings" => {
-            let client = ctx.client()?;
-            let profile = response(client.post_empty("/user/verify").await?)?;
-            let user = profile.get("user").unwrap_or(&profile);
-            if !user.is_object() {
-                return Err("未返回用户资料".into());
-            }
-            return Ok(Snapshot {
-                records: vec![user.clone()],
-                total: 1,
-                metrics: vec![],
-            });
-        }
         _ => return Err("当前客户端暂未接入此页面".into()),
     };
     let client: ApiClient = ctx.client()?;
     let data = response(client.get(path, Some(&params)).await?)?;
     let records = match page {
-        "Processes" => &data[0]["processes"],
+        "Processes" | "DiskIO" => &data[0]["processes"],
         "Ports" => &data[0]["listening_ports"],
         "Connections" => &data[0]["port_connections"],
         "Alerts" => {
@@ -140,52 +127,25 @@ pub async fn fetch(
             ];
             &data["list"]
         }
-        "System" => {
-            metrics = vec![
-                format!(
-                    "CPU  {:.1} %\n{} 核",
-                    num(&data["cpu"]["used_percent"]),
-                    text(&data["cpu"]["cores"])
-                ),
-                format!(
-                    "内存  {:.1} %\n{} / {}",
-                    num(&data["memory"]["used_percent"]),
-                    bytes(num(&data["memory"]["used"])),
-                    bytes(num(&data["memory"]["total"]))
-                ),
-                format!(
-                    "{}\n{} 个进程",
-                    text(&data["host"]["hostname"]),
-                    text(&data["host"]["procs"])
-                ),
-            ];
-            &data["disks"]
-        }
         "Network" => {
-            metrics = vec![
-                format!(
-                    "上传  {}/s\n累计  {}",
-                    bytes(num(&data["send_rate"])),
-                    bytes(num(&data["bytes_sent"]))
-                ),
-                format!(
-                    "下载  {}/s\n累计  {}",
-                    bytes(num(&data["recv_rate"])),
-                    bytes(num(&data["bytes_recv"]))
-                ),
-                format!(
-                    "在线设备  {}\n活动连接  {}",
-                    text(&data["online_devices"]),
-                    text(&data["active_connections"])
-                ),
-            ];
+            metrics = network_metrics(&data);
             &data["interfaces"]
         }
         "Mesh" => {
-            metrics = vec![format!("服务地址  {}", text(&data["server_address"]))];
+            // 服务端自身也在 devices 中，终端统计不重复计入服务端。
+            let devices = data["devices"].as_array().into_iter().flatten()
+                .filter(|d| d["role"] != "server" && d["device_id"] != "syc-server" && d["id"].as_u64().is_some_and(|id| id > 0));
+            let (mut total, mut online, mut limited) = (0, 0, 0);
+            for device in devices {
+                total += 1;
+                if device["online"] == true { online += 1; }
+                if matches!(device["status"].as_str(), Some("banned" | "suspended" | "blocked" | "revoked")) { limited += 1; }
+            }
+            metrics = vec![text(&data["server_address"]), total.to_string(), online.to_string(),
+                (total - online).to_string(), limited.to_string()];
             &data["devices"]
         }
-        "PersonalCenter" => {
+        "LoginDevices" => {
             metrics = vec![
                 format!("账号  {}", ctx.username()),
                 format!("设备  {}", text(&data["total"])),
@@ -207,6 +167,26 @@ pub async fn fetch(
     })
 }
 
+pub(super) fn network_metrics(data: &Value) -> Vec<String> {
+    vec![
+        format!(
+            "上传  {}/s\n累计  {}",
+            bytes(num(&data["send_rate"])),
+            bytes(num(&data["bytes_sent"]))
+        ),
+        format!(
+            "下载  {}/s\n累计  {}",
+            bytes(num(&data["recv_rate"])),
+            bytes(num(&data["bytes_recv"]))
+        ),
+        format!(
+            "在线设备  {}\n活动连接  {}",
+            text(&data["online_devices"]),
+            text(&data["active_connections"])
+        ),
+    ]
+}
+
 fn num(v: &Value) -> f64 {
     v.as_f64().unwrap_or_default()
 }
@@ -219,24 +199,6 @@ pub fn text(v: &Value) -> String {
         Value::Array(items) => items.iter().map(text).collect::<Vec<_>>().join("、"),
         _ => "—".into(),
     }
-}
-
-/// 限制图表节点数量，分桶取峰值，保留短时尖峰。
-pub fn history(records: &[Value], key: &str, cpu: bool) -> (Vec<f32>, f64) {
-    let span = records.len().div_ceil(120).max(1);
-    let mut samples: Vec<f64> = records
-        .chunks(span)
-        .map(|bucket| bucket.iter().map(|r| num(&r[key])).fold(0.0, f64::max))
-        .collect();
-    let peak = samples.iter().copied().fold(0.0, f64::max);
-    let scale = if cpu { 100.0 } else { peak.max(1.0) };
-    (
-        samples
-            .drain(..)
-            .map(|v| (v / scale).clamp(0.0, 1.0) as f32)
-            .collect(),
-        peak,
-    )
 }
 
 pub fn bytes(mut n: f64) -> String {
@@ -253,10 +215,33 @@ pub fn bytes(mut n: f64) -> String {
 pub fn cell(v: &Value, key: &str) -> String {
     let field = &v[key];
     match key {
+        "triggered_at" | "resolved_at" | "t" | "last_login" | "last_active" | "expires_at"
+        | "expire_time" | "created_at" | "last_seen" | "last_checked_at" => crate::time_format::local(&text(field)),
+        "last_status" => match field.as_str() {
+            _ if v["enabled"] == false => "停用",
+            Some("ok") => "正常",
+            Some("fail") => "不通",
+            _ => "未检测",
+        }.into(),
+        "last_latency_ms" if v["last_status"] != "ok" || v["enabled"] == false => "—".into(),
+        "status" if v.get("address").is_some() => match field.as_str() {
+            Some("active") => "正常".into(),
+            Some("banned" | "blocked") => "已封禁".into(),
+            Some("revoked") => "已吊销".into(),
+            Some("suspended") => "已暂停".into(),
+            Some("pending") => "待接入".into(),
+            Some("disabled") => "停用".into(),
+            _ => text(field),
+        },
+        "status" if v.get("triggered_at").is_some() => match field.as_str() {
+            Some("active") => "进行中".into(),
+            Some("resolved") => "已恢复".into(),
+            _ => text(field),
+        },
         "total" | "free" | "used" | "bytes_sent" | "bytes_recv" | "file_size" | "size" => {
             bytes(num(field))
         }
-        "mem_bytes" | "mem_used" => bytes(num(field)),
+        "mem_bytes" | "mem_used" | "disk_read_bytes" | "disk_write_bytes" => bytes(num(field)),
         "send_rate" | "recv_rate" => format!("{}/s", bytes(num(field))),
         "cpu" | "mem" | "cpu_percent" | "trigger_cpu_percent" | "used_percent" => {
             format!("{:.1} %", num(field))
@@ -290,13 +275,14 @@ pub fn cell(v: &Value, key: &str) -> String {
 mod tests {
     use super::*;
     #[test]
-    fn history_preserves_peaks_and_limits_bars() {
-        let mut samples = vec![json!({"cpu":1}); 1500];
-        samples[60] = json!({"cpu":99});
-        let (bars, peak) = history(&samples, "cpu", true);
-        assert!(bars.len() <= 120);
-        assert_eq!(peak, 99.0);
-        assert!(bars.contains(&0.99));
+    fn node_labels_distinguish_link_state_and_access() {
+        let device = json!({"address":"10.0.0.2", "status":"active", "online":false});
+        assert_eq!(cell(&device, "status"), "正常");
+        assert_eq!(cell(&device, "online"), "离线");
+        let failed = json!({"enabled":true, "last_status":"fail", "last_latency_ms":3000});
+        assert_eq!(cell(&failed, "last_status"), "不通");
+        assert_eq!(cell(&failed, "last_latency_ms"), "—");
+        assert_eq!(cell(&json!({"last_status":"unknown"}), "last_status"), "未检测");
     }
 
     #[test]
@@ -304,5 +290,8 @@ mod tests {
         assert_eq!(bytes(1048576.0), "1.0 MiB");
         assert_eq!(cell(&json!({"status":-1}), "status"), "清理中");
         assert_eq!(cell(&json!({"status":"active"}), "status"), "active");
+        let alert = json!({"triggered_at": 1797736812, "status": "resolved", "resolved_at": 0});
+        assert_eq!(cell(&alert, "status"), "已恢复");
+        assert_eq!(cell(&alert, "resolved_at"), "—");
     }
 }

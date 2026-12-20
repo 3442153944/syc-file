@@ -1,0 +1,170 @@
+import { TextEdit } from "std-widgets.slint";
+import { Theme, Card } from "@ui/theme.slint";
+import { Icons } from "@ui/assets/icons.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { PreviewImage } from "@ui/views/file/preview-image.slint";
+
+// 原始路径与下载地址留在 Rust 端，窗口只接收当前项的展示数据。
+export global PreviewBridge {
+    in-out property <bool> showing;
+    in-out property <string> name;
+    in-out property <string> kind;
+    in-out property <image> picture;
+    in-out property <string> content;
+    in-out property <bool> loading;
+    in-out property <string> error;
+    in-out property <bool> has-prev;
+    in-out property <bool> has-next;
+    in-out property <int> revision;
+    callback action(string);
+}
+
+component MediaPreview inherits Rectangle {
+    VerticalLayout {
+        spacing: Theme.rpx(12);
+        Image {
+            min-height: 0;
+            vertical-stretch: 1;
+            source: PreviewBridge.picture.width > 0 ? PreviewBridge.picture
+                : PreviewBridge.kind == "audio" ? @image-url("@ui/assets/fa/Music.svg") : @image-url("@ui/assets/fa/Video.svg");
+            colorize: PreviewBridge.picture.width > 0 ? transparent : Theme.muted;
+            image-fit: contain;
+        }
+        if PreviewBridge.content != "" : Text {
+            text: PreviewBridge.content;
+            color: Theme.muted;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: center;
+            YlButton {
+                text: PreviewBridge.kind == "audio" ? "播放音频" : "播放视频";
+                icon: @image-url("@ui/assets/fa/Play.svg");
+                variant: YlButtonStyle.primary;
+                enabled: !PreviewBridge.loading;
+                clicked => { PreviewBridge.action("play"); }
+            }
+        }
+    }
+}
+
+export component FilePreview inherits Rectangle {
+    background: Theme.scrim;
+    private property <bool> narrow: root.width < Theme.rpx(640);
+    private property <bool> media: PreviewBridge.kind == "audio" || PreviewBridge.kind == "video";
+    // 弹层创建时接管焦点，文本区选中文字时由编辑器优先处理方向键。
+    init => { keys.focus(); }
+    TouchArea {
+        clicked => { PreviewBridge.action("close"); }
+        scroll-event(e) => { return accept; }
+    }
+    keys := FocusScope {
+        width: root.width;
+        height: root.height;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                PreviewBridge.action("close");
+                return accept;
+            }
+            if e.text == Key.LeftArrow && PreviewBridge.has-prev {
+                PreviewBridge.action("prev");
+                return accept;
+            }
+            if e.text == Key.RightArrow && PreviewBridge.has-next {
+                PreviewBridge.action("next");
+                return accept;
+            }
+            return reject;
+        }
+        Card {
+            width: min(root.width * 0.94, Theme.rpx(1100));
+            height: root.height * 0.90;
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            clip: true;
+            TouchArea {
+                clicked => { keys.focus(); }
+                scroll-event(e) => { return accept; }
+            }
+            VerticalLayout {
+                padding: Theme.rpx(root.narrow ? 10 : 16);
+                spacing: Theme.rpx(10);
+                HorizontalLayout {
+                    height: Theme.rpx(34);
+                    spacing: Theme.rpx(6);
+                    Text {
+                        min-width: 0;
+                        horizontal-stretch: 1;
+                        text: PreviewBridge.name;
+                        font-size: Theme.rpx(16);
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    YlButton {
+                        text: root.narrow ? "" : "上一个";
+                        description: "上一个";
+                        icon: @image-url("@ui/assets/fa/ChevronLeft.svg");
+                        variant: root.narrow ? YlButtonStyle.icon-only : YlButtonStyle.standard;
+                        enabled: PreviewBridge.has-prev;
+                        clicked => { PreviewBridge.action("prev"); }
+                    }
+                    YlButton {
+                        text: root.narrow ? "" : "下一个";
+                        description: "下一个";
+                        icon: Icons.next;
+                        trailing-icon: true;
+                        variant: root.narrow ? YlButtonStyle.icon-only : YlButtonStyle.standard;
+                        enabled: PreviewBridge.has-next;
+                        clicked => { PreviewBridge.action("next"); }
+                    }
+                    YlButton {
+                        text: root.narrow ? "" : "下载";
+                        description: "下载";
+                        icon: @image-url("@ui/assets/fa/Download.svg");
+                        variant: root.narrow ? YlButtonStyle.icon-only : YlButtonStyle.primary;
+                        clicked => { PreviewBridge.action("download"); }
+                    }
+                    YlButton {
+                        description: "关闭预览";
+                        icon: Icons.close;
+                        variant: YlButtonStyle.icon-only;
+                        clicked => { PreviewBridge.action("close"); }
+                    }
+                }
+                Rectangle { height: Theme.line; background: Theme.border; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    min-width: 0;
+                    min-height: 0;
+                    clip: true;
+                    if PreviewBridge.kind == "image" && PreviewBridge.picture.width > 0 : PreviewImage {
+                        picture: PreviewBridge.picture;
+                        revision: PreviewBridge.revision;
+                        loading: PreviewBridge.loading;
+                        rotate => { PreviewBridge.action("rotate"); }
+                    }
+                    if PreviewBridge.kind == "text" && !PreviewBridge.loading && PreviewBridge.error == "" : TextEdit {
+                        read-only: true;
+                        wrap: word-wrap;
+                        font-size: Theme.rpx(14);
+                        text: PreviewBridge.content;
+                        placeholder-text: "空文件";
+                    }
+                    if root.media && PreviewBridge.error == "" : MediaPreview {}
+                    if PreviewBridge.loading || PreviewBridge.error != "" || PreviewBridge.kind == "none" : Text {
+                        text: PreviewBridge.error != "" ? PreviewBridge.error : PreviewBridge.loading
+                            ? "正在加载预览…" : "暂不支持此文件类型，请下载后查看";
+                        color: PreviewBridge.error == "" ? Theme.muted : Theme.danger;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

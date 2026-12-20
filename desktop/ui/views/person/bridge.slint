@@ -1,0 +1,25 @@
+// 服务端快照和编辑草稿由 Rust 绑定，窗口重建时以当前登录会话为准。
+export global ProfileBridge {
+    in-out property <string> username;
+    in-out property <string> email;
+    in-out property <string> phone;
+    in-out property <string> level;
+    in-out property <string> initials;
+    in-out property <string> joined;
+    in-out property <string> last-login;
+    in-out property <image> avatar;
+    in-out property <bool> avatar-dirty;
+    in-out property <string> old-password;
+    in-out property <string> new-password;
+    in-out property <string> confirmation;
+    in-out property <string> minutes;
+    in-out property <string> status;
+    in-out property <bool> busy;
+    in-out property <bool> show-password;
+    in-out property <bool> quick-first;
+    in-out property <bool> can-edit: true;
+    in-out property <bool> can-password: true;
+    in-out property <bool> can-quick: true;
+    in-out property <bool> can-devices: true;
+    callback action(string);
+}

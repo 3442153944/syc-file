@@ -1,6 +1,7 @@
-#![cfg_attr(windows, windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 // 保持独立的图形窗口，调试运行也不额外弹出控制台。
+#[cfg(test)]
 use slint::ComponentHandle;
 use std::time::Duration;
 use sys_core::client_core::{Endpoint, api::ping::ping_url};
@@ -8,14 +9,28 @@ use sys_core::client_core::{Endpoint, api::ping::ping_url};
 mod about;
 mod auth;
 mod avatar;
+mod branding;
 mod context;
 mod dashboard;
+mod diagnostics;
+mod hotkey;
 mod library;
+mod log_window;
 mod menu;
 mod nodes;
 mod panels;
+mod profile;
+mod quick_paste;
 mod settings;
+mod shell_menu;
+mod shell;
 mod table;
+mod time_format;
+mod tray;
+mod update;
+mod websocket;
+#[cfg(test)]
+mod ui_test;
 use context::Context;
 slint::include_modules!();
 
@@ -33,7 +48,12 @@ struct Health {
 async fn probe(address: &str) -> Result<Health, String> {
     let base = address.trim().trim_end_matches('/');
     Endpoint::new(base)?;
-    let (elapsed, data) = ping_url(base.strip_suffix("/v1").unwrap_or(base)).await?;
+    let result = ping_url(base.strip_suffix("/v1").unwrap_or(base)).await;
+    match &result {
+        Ok((ms, _)) => diagnostics::record("INFO", "节点", format!("连通性检测 · {ms} ms")),
+        Err(_) => diagnostics::record("WARN", "节点", "连通性检测失败"),
+    }
+    let (elapsed, data) = result?;
     Ok(Health {
         node: data.node,
         version: data.version,
@@ -47,21 +67,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .worker_threads(2)
         .enable_all()
         .build()?;
-    let ui = AppWindow::new()?;
+    let Some(mut startup) = shell_menu::start(&runtime)? else { return Ok(()) };
+    let logs = diagnostics::storage::start();
+    diagnostics::install();
+    if let Err(error) = &logs {
+        diagnostics::record("WARN", "日志", format!("{error}，仅使用内存日志"));
+    }
+    diagnostics::record("INFO", "应用", format!("私有云 {} 启动", update::VERSION));
     let ctx = Context::new(runtime.handle().clone(), settings::device_id());
-    nodes::install(&ui, ctx.clone());
-    about::install(&ui, ctx.clone());
-    settings::install(&ui);
-    table::install(&ui);
-    auth::install(&ui, ctx.clone());
-    library::install(&ui, ctx.clone());
-    panels::install(&ui, ctx.clone());
-    menu::install(&ui, ctx);
-    ui.on_quit(|| {
-        let _ = slint::quit_event_loop();
-    });
-    ui.run()?;
+    let result = shell::run(ctx, &mut startup);
+    websocket::stop();
+    hotkey::clear();
+    shell::close_auxiliary();
     runtime.shutdown_timeout(Duration::from_secs(1));
+    diagnostics::record("INFO", "应用", "退出事件循环");
+    if let Ok(writer) = logs { writer.finish(); }
+    result?;
     Ok(())
 }
 

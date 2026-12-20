@@ -1,5 +1,6 @@
 //! 每个工作任务维护一条认证连接，界面消费慢时不得阻塞同步。
 use super::{wire::Wire, *};
+use crate::client_core::api::debug;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use futures_util::{SinkExt, StreamExt};
 use std::collections::VecDeque;
@@ -14,6 +15,35 @@ use tokio_tungstenite::{
 };
 
 const LIMIT: usize = 1024 * 1024;
+
+// 未启用调试时不生成字符串、不解析帧，也不改动原有的同步消息队列。
+macro_rules! ws_trace {
+    ($($args:tt)*) => {
+        if debug::ws_enabled() {
+            debug::ws(format!($($args)*));
+        }
+    };
+}
+
+// 工作任务退出或凭证变更会直接取消 future，不能仅依赖收到 Close 帧判断关闭。
+struct ConnectionTrace;
+impl Drop for ConnectionTrace {
+    fn drop(&mut self) {
+        ws_trace!("连接已释放");
+    }
+}
+
+fn trace_handshake(response: &reqwest::Response, text: &str) {
+    if !debug::ws_enabled() {
+        return;
+    }
+    debug::ws(format!(
+        "← 握手 HTTP {} {}",
+        response.status().as_u16(),
+        debug::response(response.headers(), text)
+    ));
+}
+
 #[derive(Default)]
 pub(super) struct Inbox {
     pub state: &'static str,
@@ -94,25 +124,65 @@ fn device_header(info: &Value) -> String {
     out
 }
 
-type Socket = WebSocketStream<reqwest::Upgraded>;
+pub type Socket = WebSocketStream<reqwest::Upgraded>;
+
+/// 只建立桌面连接，不创建同步任务、额外连接或重试循环。握手和认证与同步端共用。
+pub async fn desktop_connect(
+    base: &str,
+    token: &str,
+    device: &str,
+    info: &Value,
+) -> std::result::Result<Socket, String> {
+    let wire = Wire::new(base, token, device, Vec::new())?;
+    let field = |key: &str, alias: &str| {
+        info[key].as_str().or_else(|| info[alias].as_str()).filter(|s| !s.is_empty())
+    };
+    upgrade(
+        &wire,
+        info,
+        field("deviceType", "device_type").unwrap_or("desktop"),
+        field("deviceName", "device_name").unwrap_or(""),
+        info["platform"].as_str().filter(|s| !s.is_empty()).unwrap_or(std::env::consts::OS),
+        field("appVersion", "app_version").unwrap_or(""),
+    ).await
+}
 
 /// 携带设备信息和当前凭证建立连接，握手失败时交由外层处理重连。
 async fn handshake(w: &Wire, info: &Value) -> Result<Socket> {
+    let field = |k: &str| info[k].as_str().unwrap_or("");
+    upgrade(
+        w,
+        info,
+        "android",
+        field("deviceName"),
+        &format!("android_{}", field("osVersion")),
+        field("appVersion"),
+    ).await
+}
+
+async fn upgrade(
+    w: &Wire,
+    info: &Value,
+    device_type: &str,
+    device_name: &str,
+    platform: &str,
+    app_version: &str,
+) -> Result<Socket> {
     let mut url =
         url::Url::parse(&Endpoint::new(&w.base)?.url("ws/connect")?).map_err(|_| "地址错误")?;
-    let field = |k: &str| info[k].as_str().unwrap_or("");
     url.query_pairs_mut()
         .append_pair("device_id", &w.device)
-        .append_pair("device_type", "android")
-        .append_pair("device_name", field("deviceName"))
-        .append_pair("platform", &format!("android_{}", field("osVersion")))
-        .append_pair("app_version", field("appVersion"));
+        .append_pair("device_type", device_type)
+        .append_pair("device_name", device_name)
+        .append_pair("platform", platform)
+        .append_pair("app_version", app_version);
     let token = w.token.lock().unwrap().clone();
     if token.is_empty() {
+        ws_trace!("等待认证信息，暂不握手");
         return Err("connecting".into());
     }
     let key = generate_key();
-    let res = w
+    let request = w
         .http
         .get(url)
         .version(reqwest::Version::HTTP_11)
@@ -122,10 +192,18 @@ async fn handshake(w: &Wire, info: &Value) -> Result<Socket> {
         .header("Sec-WebSocket-Version", "13")
         .header("Token", token)
         .header("User-Agent", "FileSyncApp/1.0.0")
-        .header("X-Device-Info", device_header(info))
-        .send()
-        .await
-        .map_err(|_| "offline")?;
+        .header("X-Device-Info", device_header(info));
+    if debug::ws_enabled() {
+        // 仅在用户开启明文调试时生成握手副本，原始请求仍由 builder 发送。
+        if let Some(snapshot) = request.try_clone().and_then(|r| r.build().ok()) {
+            debug::ws(format!("→ 握手 {}", debug::request(&snapshot)));
+        }
+    }
+    let res = request.send().await.map_err(|err| {
+        let kind = if err.is_timeout() { "超时" } else if err.is_connect() { "连接失败" } else { "请求失败" };
+        ws_trace!("握手{kind}");
+        "offline"
+    })?;
     if res.status() != 101 {
         let mut denied = res.status() == 401;
         if res.status() == 200 {
@@ -138,9 +216,15 @@ async fn handshake(w: &Wire, info: &Value) -> Result<Socket> {
                 body.extend_from_slice(&b)
             }
             denied = serde_json::from_slice::<Value>(&body).is_ok_and(|v| v["code"] == 401);
+            if debug::ws_enabled() {
+                trace_handshake(&res, &String::from_utf8_lossy(&body));
+            }
+        } else {
+            trace_handshake(&res, "");
         }
         return Err(if denied { "unauthorized" } else { "offline" }.into());
     }
+    trace_handshake(&res, "");
     let header = |name: &str| {
         res.headers()
             .get(name)
@@ -155,9 +239,13 @@ async fn handshake(w: &Wire, info: &Value) -> Result<Socket> {
         || res.headers().contains_key("sec-websocket-extensions")
         || res.headers().contains_key("sec-websocket-protocol")
     {
+        ws_trace!("握手响应头校验失败");
         return Err("offline".into());
     }
-    let stream = res.upgrade().await.map_err(|_| "offline")?;
+    let stream = res.upgrade().await.map_err(|_| {
+        ws_trace!("HTTP 升级失败");
+        "offline"
+    })?;
     let config = WebSocketConfig {
         max_message_size: Some(LIMIT),
         max_frame_size: Some(LIMIT),
@@ -182,27 +270,65 @@ async fn pump(mut socket: Socket, status: &Mutex<Status>, tx: Option<&mpsc::Send
     loop {
         tokio::select! {
             _=ping.tick()=>{
-                if pending {return}
-                if !matches!(timeout(Duration::from_secs(8),socket.send(Message::Ping(vec![]))).await,Ok(Ok(()))){return}
+                if pending {
+                    ws_trace!("心跳超时，未收到 Pong");
+                    return
+                }
+                match timeout(Duration::from_secs(8),socket.send(Message::Ping(vec![]))).await {
+                    Ok(Ok(())) => { ws_trace!("→ Ping 0 B"); }
+                    Ok(Err(_)) => { ws_trace!("Ping 发送失败"); return }
+                    Err(_) => { ws_trace!("Ping 发送超时"); return }
+                }
                 pending=true;
             }
             m=socket.next()=>{
                 let (binary,data)=match m{
                     Some(Ok(Message::Text(t)))=>{
+                        ws_trace!("← 文本 {} B {}", t.len(), debug::frame(&t));
                         if let Some(tx)=tx{
                             if let Some(v)=event(&t){
-                                if tx.try_send(v).is_err(){return}
+                                if tx.try_send(v).is_err(){
+                                    ws_trace!("同步事件队列已满或关闭");
+                                    return
+                                }
                             }
                         }
                         (false,t.into_bytes())
                     }
-                    Some(Ok(Message::Binary(b)))=>(true,b),
-                    Some(Ok(Message::Pong(_)))=>{pending=false;continue}
-                    Some(Ok(Message::Ping(_)))=>{
-                        if !matches!(timeout(Duration::from_secs(8),socket.flush()).await,Ok(Ok(()))){return}
+                    Some(Ok(Message::Binary(b)))=>{
+                        ws_trace!("← 二进制 {} B {b:02x?}", b.len());
+                        (true,b)
+                    }
+                    Some(Ok(Message::Pong(b)))=>{
+                        ws_trace!("← Pong {} B {b:02x?}", b.len());
+                        pending=false;
                         continue
                     }
-                    _=>return
+                    Some(Ok(Message::Ping(b)))=>{
+                        ws_trace!("← Ping {} B {b:02x?}", b.len());
+                        // tungstenite 在读到 Ping 时已排入 Pong，沿用原来的 flush。
+                        match timeout(Duration::from_secs(8),socket.flush()).await {
+                            Ok(Ok(())) => { ws_trace!("→ Pong {} B {b:02x?}", b.len()); }
+                            Ok(Err(_)) => { ws_trace!("Pong 发送失败"); return }
+                            Err(_) => { ws_trace!("Pong 发送超时"); return }
+                        }
+                        continue
+                    }
+                    Some(Ok(Message::Close(frame)))=>{
+                        ws_trace!("← Close 关闭码 {:?}", frame.map(|f| u16::from(f.code)));
+                        return
+                    }
+                    Some(Ok(_))=>{ ws_trace!("收到未处理的底层帧"); return }
+                    Some(Err(err))=>{
+                        // 错误详情可能附带请求地址或文本内容，只记录传输层错误类型。
+                        if let tokio_tungstenite::tungstenite::Error::Io(io) = err {
+                            ws_trace!("读取异常 I/O {:?}", io.kind());
+                        } else {
+                            ws_trace!("WebSocket 帧读取异常");
+                        }
+                        return
+                    }
+                    None=>{ ws_trace!("对端结束消息流"); return }
                 };
                 status.lock().unwrap().inbox.push(binary,data)
             }
@@ -221,12 +347,16 @@ pub(super) async fn listen(
     let state = |s| status.lock().unwrap().inbox.state = s;
     loop {
         state("connecting");
+        ws_trace!("开始连接 /ws/connect");
         let attempt = async {
             match timeout(Duration::from_secs(15), handshake(&w, &info)).await {
                 Ok(Ok(socket)) => {
+                    let _trace = ConnectionTrace;
                     state("connected");
+                    ws_trace!("连接已建立");
                     if let Some(tx) = &tx {
                         if tx.send(Value::Null).await.is_err() {
+                            ws_trace!("同步任务已关闭");
                             return;
                         }
                     }
@@ -235,19 +365,27 @@ pub(super) async fn listen(
                 Ok(Err(e)) if e == "unauthorized" => {
                     state("unauthorized");
                     if paired {
+                        ws_trace!("认证过期，通知续期，30 秒后重试");
                         w.expired.notify_one();
                         sleep(Duration::from_secs(30)).await
                     } else {
+                        ws_trace!("认证失败，等待登录信息更新");
                         std::future::pending::<()>().await
                     }
                     return;
                 }
-                _ => {}
+                Ok(Err(_)) => { ws_trace!("连接未建立"); }
+                Err(_) => { ws_trace!("握手超时（15 秒）"); }
             }
             state("offline");
+            ws_trace!("等待 {} 毫秒后重试", retry.clamp(1000, 60000));
             sleep(Duration::from_millis(retry.clamp(1000, 60000))).await;
         };
-        tokio::select! {biased;_=w.changed.notified()=>{},_=attempt=>{}}
+        tokio::select! {
+            biased;
+            _ = w.changed.notified() => { ws_trace!("认证信息变更，重新连接"); }
+            _ = attempt => {}
+        }
     }
 }
 #[cfg(test)]

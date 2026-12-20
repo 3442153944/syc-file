@@ -1,0 +1,84 @@
+import { LineEdit } from "std-widgets.slint";
+import { Theme, Card } from "@ui/theme.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { ProfileBridge as P } from "@ui/views/person/bridge.slint";
+
+component ProfileField inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> value;
+    spacing: Theme.rpx(6);
+    Text { text: root.label; color: Theme.muted; font-size: Theme.rpx(13); }
+    LineEdit {
+        text <=> root.value;
+        read-only: !P.can-edit; enabled: !P.busy;
+        accessible-label: root.label;
+        min-width: 0; min-height: Theme.rpx(36);
+    }
+}
+
+component AccountDate inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: Theme.rpx(8);
+    Text { text: root.label; color: Theme.muted; font-size: Theme.rpx(13); }
+    Text {
+        text: root.value; color: Theme.text; font-size: Theme.rpx(13);
+        horizontal-alignment: right; horizontal-stretch: 1; overflow: elide;
+    }
+}
+
+export component ProfileCard inherits Card {
+    in property <image> current-avatar;
+    private property <image> photo: P.avatar-dirty ? P.avatar : root.current-avatar;
+    height: content.preferred-height;
+    content := VerticalLayout {
+        padding: Theme.rpx(20); spacing: Theme.rpx(16);
+        HorizontalLayout {
+            spacing: Theme.rpx(16);
+            height: Theme.rpx(76);
+            Rectangle {
+                width: Theme.rpx(76); height: self.width;
+                border-radius: self.width / 2; clip: true; background: Theme.soft;
+                if root.photo.width > 0 : Image {
+                    source: root.photo; width: 100%; height: 100%; image-fit: cover;
+                }
+                if root.photo.width == 0 : Text {
+                    text: P.initials; font-size: Theme.rpx(26); font-weight: 600;
+                    color: Theme.primary; horizontal-alignment: center; vertical-alignment: center;
+                }
+                TouchArea {
+                    enabled: P.can-edit && !P.busy;
+                    mouse-cursor: pointer;
+                    clicked => { P.action("pick-avatar"); }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1; alignment: center; spacing: Theme.rpx(6);
+                Text { text: P.username; color: Theme.text; font-weight: 600; font-size: Theme.rpx(19); overflow: elide; }
+                HorizontalLayout {
+                    alignment: start; spacing: Theme.rpx(14);
+                    Text { text: P.level; color: Theme.muted; vertical-alignment: center; }
+                    if P.can-edit : YlButton {
+                        text: P.avatar-dirty ? "重新选择" : "更换头像";
+                        enabled: !P.busy; variant: YlButtonStyle.link;
+                        clicked => { P.action("pick-avatar"); }
+                    }
+                }
+            }
+        }
+        Rectangle { height: Theme.line; background: Theme.border; }
+        ProfileField { label: "用户名"; value <=> P.username; }
+        ProfileField { label: "邮箱"; value <=> P.email; }
+        ProfileField { label: "手机号"; value <=> P.phone; }
+        if P.joined != "" : AccountDate { label: "注册时间"; value: P.joined; }
+        if P.last-login != "" : AccountDate { label: "上次登录"; value: P.last-login; }
+        if P.can-edit : HorizontalLayout {
+            alignment: end; spacing: Theme.rpx(8);
+            YlButton { text: "重置"; enabled: !P.busy; clicked => { P.action("reset"); } }
+            YlButton {
+                text: "保存资料"; variant: YlButtonStyle.primary; enabled: !P.busy && P.username != "";
+                clicked => { P.action("save-profile"); }
+            }
+        }
+    }
+}

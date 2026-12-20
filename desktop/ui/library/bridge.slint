@@ -1,7 +1,9 @@
 // Rust 负责查询、任务和确认状态，页面通过 action 提交操作，selected 表示当前页内的行号。
 export global LibraryBridge {
     in-out property <string> title;
-    in-out property <string> description;
+    in property <string> current-path;
+    in property <[string]> folders;
+    in property <bool> load-failed;
     in-out property <string> mode;
     in-out property <string> path;
     in-out property <string> folder;
@@ -20,5 +22,12 @@ export global LibraryBridge {
     in-out property <[string]> columns;
     in-out property <[int]> widths;
     in-out property <[[string]]> rows;
+    in-out property <[string]> file-icons;
+    in property <[bool]> share-active;
+    in property <[bool]> share-expired;
+    in property <[bool]> share-checked;
+    in property <int> share-count;
+    in property <int> share-expired-count;
+    callback mark-share(int, bool);
     callback action(string);
 }

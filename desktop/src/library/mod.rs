@@ -1,6 +1,15 @@
 // 文件、分享、传输和同步页面共用一个窗口状态。切页只替换查询，退出登录才清理后台任务。
 mod data;
-mod host;
+mod file_icon;
+pub(crate) mod host;
+pub(crate) mod incoming;
+pub(crate) mod labels;
+mod media;
+mod preview;
+mod shares;
+pub(crate) mod quick_tasks;
+pub(crate) mod spaces;
+mod thumbnails;
 mod transfer;
 mod watch;
 use crate::{AppWindow, Context, LibraryBridge};
@@ -20,9 +29,12 @@ struct Query {
 #[derive(Default)]
 struct State {
     q: Query,
+    disk_root: String,
+    from_upload: bool,
+    previews: Option<tokio::task::AbortHandle>,
     monitor: watch::Monitor,
     grid: Grid,
-    pending: Option<(String, Item)>,
+    pending: Option<(String, Item, Vec<u64>)>,
     // serial 区分同一会话中先后发起的查询，generation 区分不同登录会话。
     serial: u64,
     generation: u64,
@@ -31,7 +43,6 @@ struct State {
     // 仅在当前登录期间保留线路测量样本，切换账号时由 invalidate 一并释放。
     planner: Arc<Mutex<sys_core::upload_planner::PersistedState>>,
     links: Vec<String>,
-    paste: Vec<std::path::PathBuf>,
     controls: Vec<tokio::sync::watch::Sender<transfer::Control>>,
     tasks: Vec<tokio::task::AbortHandle>,
 }
@@ -66,7 +77,12 @@ fn display(ui: &AppWindow, s: &mut State) {
     let b = ui.global::<LibraryBridge>();
     let g = &mut s.grid;
     b.set_title(g.title.into());
-    b.set_description(g.description.clone().into());
+    b.set_current_path(g.current_path.clone().into());
+    let folders: Vec<SharedString> = if s.q.mode == "files" && data::private_path(&s.q.path) {
+        data::directory_label(&s.q.path).split('/').map(SharedString::from).collect()
+    } else { Vec::new() };
+    b.set_folders(ModelRc::from(folders.as_slice()));
+    b.set_load_failed(false);
     b.set_current(s.q.page);
     b.set_total(g.total.min(i32::MAX as i64) as i32);
     b.set_folder(g.local.clone().into());
@@ -75,9 +91,20 @@ fn display(ui: &AppWindow, s: &mut State) {
     b.set_widths(ModelRc::from(g.widths.as_slice()));
     let cols: Vec<SharedString> = g.cols.iter().map(|x| (*x).into()).collect();
     b.set_columns(ModelRc::from(cols.as_slice()));
+    // 新目录或新页不得沿用上一份快照的选中行。图标仅对当前文件页分类，不解析显示文字。
+    b.set_selected(-1);
+    shares::reset(&b, if s.q.mode == "shares" { &g.items } else { &[] });
+    let icons = if s.q.mode == "files" {
+        g.items
+            .iter()
+            .map(|item| SharedString::from(file_icon::kind(&item.name, item.dir)))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    b.set_file_icons(ModelRc::from(icons.as_slice()));
     // 将显示行移交给 Slint，保留原始条目供后续操作按行号查找。
     b.set_rows(crate::table::rows(std::mem::take(&mut g.rows)));
-    b.set_selected(-1);
     b.set_busy(false);
 }
 
@@ -86,9 +113,17 @@ fn clipboard(value: String) -> Result<(), String> {
         .and_then(|mut c| c.set_text(value))
         .map_err(|_| "无法写入剪贴板".into())
 }
+pub(crate) fn copy_link(value: String) -> Result<(), String> {
+    if value.is_empty() { return Err("暂无可复制的快传链接".into()); }
+    clipboard(value)
+}
 
 pub fn install(ui: &AppWindow, ctx: Context) {
-    let state = Shared::default();
+    shares::install(ui);
+    spaces::install(ui, ctx.clone());
+    let state = incoming::shared(ctx.clone());
+    quick_tasks::install(ui, state.clone());
+    preview::install(ui, ctx.clone(), state.clone());
     let weak = ui.as_weak();
     ui.global::<LibraryBridge>().on_action(move |action| {
         let Some(ui) = weak.upgrade() else { return };
@@ -99,11 +134,27 @@ pub fn install(ui: &AppWindow, ctx: Context) {
 }
 
 pub fn reset(ui: &AppWindow) {
+    quick_tasks::reset();
+    incoming::clear();
+    preview::close(ui);
     ui.global::<LibraryBridge>().invoke_action("reset".into());
 }
 
+/// 窗口销毁时释放目录数据和预览，后台传输及同步监听由登录会话继续持有。
+pub fn detach(ui: &AppWindow) {
+    preview::close(ui);
+    ui.global::<LibraryBridge>().invoke_action("detach".into());
+}
+
 impl State {
+    fn cancel_previews(&mut self) {
+        if let Some(task) = self.previews.take() {
+            task.abort();
+        }
+    }
+
     fn invalidate(&mut self) {
+        self.cancel_previews();
         for signal in &self.controls {
             let _ = signal.send(transfer::Control::Cancel);
         }
@@ -124,9 +175,28 @@ impl State {
 }
 
 fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Result<(), String> {
+    if action == "leave-files" || action.starts_with("open:") {
+        preview::close(ui);
+    }
     let b = ui.global::<LibraryBridge>();
     let generation = ctx.generation();
     let mut s = state.lock().unwrap();
+    if action == "detach" {
+        s.cancel_previews();
+        s.serial = s.serial.wrapping_add(1);
+        s.grid = Grid::default();
+        s.q = Query::default();
+        s.pending = None;
+        return Ok(());
+    }
+    if action == "leave-files" {
+        s.cancel_previews();
+        if s.q.mode == "files" {
+            s.serial = s.serial.wrapping_add(1);
+            b.set_file_icons(Default::default());
+        }
+        return Ok(());
+    }
     if action == "reset" || s.generation != generation {
         s.invalidate();
         display(ui, &mut s);
@@ -157,6 +227,7 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
         .cloned()
         .unwrap_or_default();
     let mut command = String::new();
+    let mut share_ids = Vec::new();
     let input = b.get_input().to_string();
     let local = b.get_folder().to_string();
     let remote = b.get_remote().to_string();
@@ -170,17 +241,7 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
         "pause" | "resume" | "cancel" if s.q.mode == "active" => {
             let idx =
                 usize::try_from(selected).map_err(|_| "请选择任务")? + (s.q.page as usize - 1) * 50;
-            let control = s.controls.get(idx).ok_or("任务不存在")?;
-            let (signal, label) = match action {
-                "pause" => (transfer::Control::Pause, "已暂停"),
-                "resume" => (transfer::Control::Resume, "进行中"),
-                _ => (transfer::Control::Cancel, "正在取消"),
-            };
-            if *control.borrow() == transfer::Control::Cancel {
-                return Err("任务正在取消".into());
-            }
-            control.send(signal).map_err(|_| "任务已结束")?;
-            s.jobs[idx][3] = label.into();
+            quick_tasks::control(&mut s, idx, action)?;
         }
         "job-link" => {
             let idx =
@@ -201,30 +262,19 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
             if paths.is_empty() || paths.iter().any(|p| !p.is_file()) {
                 return Err("仅支持粘贴普通文件".into());
             }
-            let first = paths[0].file_name().unwrap_or_default().to_string_lossy();
-            b.set_prompt(format!("确认快传 {first} 等 {} 个文件并创建链接？", paths.len()).into());
-            s.paste = paths;
-            s.pending = Some(("paste".into(), Item::default()));
+            drop(s);
+            incoming::stage(paths);
             return Ok(());
         }
-        "dismiss" => {
-            s.paste.clear();
-            return Ok(());
-        }
+        "dismiss" => return Ok(()),
         "confirm" => {
-            (command, item) = pending.ok_or("操作已失效")?;
-            if command == "paste" {
-                let files = std::mem::take(&mut s.paste);
-                drop(s);
-                return transfer::start(ui, ctx, state, "quick", item, Some(files));
-            }
+            (command, item, share_ids) = pending.ok_or("操作已失效")?;
         }
-        "quick-copy" => {
-            if item.key.is_empty() {
-                return Err("尚未生成快传链接".into());
-            }
-            clipboard(item.key)?;
-            ui.set_notice("链接已复制".into());
+        "share-delete" | "share-delete-checked" if s.q.mode == "shares" => {
+            // 在确认之前固定记录 ID，焦点变化不改变删除范围。
+            let ids = shares::selection(&b, &s.grid.items, action == "share-delete")?;
+            b.set_prompt(format!("确认删除 {} 条过期分享记录？", ids.len()).into());
+            s.pending = Some(("share-delete".into(), Item::default(), ids));
             return Ok(());
         }
         "copy" | "copy-result" => {
@@ -259,10 +309,21 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
             };
             b.set_prompt(label.into());
             b.set_input(value.into());
-            s.pending = Some((action.into(), item));
+            s.pending = Some((action.into(), item, Vec::new()));
             return Ok(());
         }
+        "open-space" if s.q.mode == "upload-space" => {
+            if s.q.path.is_empty() { return Err("暂无可用上传空间".into()); }
+            s.from_upload = true;
+            s.disk_root = data::SPACE.into();
+            s.q.mode = "files".into();
+            s.q.page = 1;
+        }
         "enter" if item.dir => {
+            if s.q.mode == "disks" {
+                s.from_upload = false;
+                s.disk_root = item.path.clone();
+            }
             s.q = Query {
                 mode: "files".into(),
                 path: item.path,
@@ -270,11 +331,36 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
             }
         }
         "enter" if s.q.mode == "disks" => return Err("此存储空间不可访问".into()),
+        "enter" if s.q.mode == "files" && selected >= 0 => {
+            drop(s);
+            return preview::open(ui, ctx, state, selected as usize);
+        }
         "enter" => return Ok(()),
-        "up" => {
-            let path = s.grid.parent.clone();
+        value if value.starts_with("ancestor:") && s.q.mode == "files" && data::private_path(&s.q.path) => {
+            // 界面只提供祖先深度，禁止从显示文案重建或传入任意路径。
+            let depth = value["ancestor:".len()..].parse::<usize>().map_err(|_| "目录层级无效")?;
+            let mut parent = s.q.path.as_str();
+            let mut current = parent.matches('/').count().saturating_sub(1);
+            if depth >= current { return Ok(()); }
+            while current > depth {
+                parent = parent.rsplit_once('/').ok_or("目录层级无效")?.0;
+                current -= 1;
+            }
+            let path = parent.to_owned();
+            s.q.path = path;
+            s.q.page = 1;
+        }
+        "disks" | "up" => {
+            // 授权目录也可以是磁盘入口，不能从该入口再向上进入宿主机目录。
+            let at_root = s.q.path.trim_end_matches(['/', '\\'])
+                == s.disk_root.trim_end_matches(['/', '\\']);
+            let path = if action == "disks" || at_root || s.grid.parent == s.q.path {
+                String::new()
+            } else {
+                s.grid.parent.clone()
+            };
             s.q = Query {
-                mode: if path.is_empty() { "disks" } else { "files" }.into(),
+                mode: if !path.is_empty() { "files" } else if s.from_upload { "upload-space" } else { "disks" }.into(),
                 path,
                 page: 1,
             };
@@ -306,6 +392,7 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
             }
         }
     }
+    s.cancel_previews();
     s.serial += 1;
     let serial = s.serial;
     let q = s.q.clone();
@@ -321,35 +408,17 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
         return Ok(());
     }
     if q.mode == "quick-share" {
-        let mut grid = Grid::new(
-            "快速分享",
-            "在资源管理器复制文件后点击粘贴快传，或直接选择文件生成链接",
-            &[("文件名", 260), ("类型", 90), ("进度", 180), ("状态", 240)],
-        );
-        let jobs = s
-            .jobs
-            .iter()
-            .enumerate()
-            .filter(|(_, job)| job[1] == "快传");
-        grid.total = jobs.clone().count() as i64;
-        for (idx, row) in jobs.skip((q.page as usize - 1) * 50).take(50) {
-            grid.rows.push(row.clone());
-            grid.items.push(Item {
-                key: s.links[idx].clone(),
-                ..Default::default()
-            });
-        }
-        s.grid = grid;
-        display(ui, &mut s);
-        if action == "refresh" {
-            b.set_selected(selected);
-        }
+        // 释放上一个目录的图片和行快照。任务卡直接订阅进程内模型。
+        s.grid = Grid::default();
+        b.set_file_icons(Default::default());
+        b.set_rows(Default::default());
+        b.set_selected(-1);
+        b.set_busy(false);
         return Ok(());
     }
     if q.mode == "active" {
         let mut g = Grid::new(
             "传输列表",
-            "本次运行的上传、下载与快传",
             &[("文件", 240), ("类型", 100), ("进度", 140), ("状态", 230)],
         );
         g.total = s.jobs.len() as i64;
@@ -370,12 +439,16 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
     let title = match q.mode.as_str() {
         "upload-space" => "上传管理",
         "disks" => "存储空间节点",
-        "files" => "文件列表",
+        "files" => "文件管理",
         "shares" => "分享管理",
         "sync" => "同步文件夹",
         _ => "传输列表",
     };
-    s.grid = Grid::new(title, "正在加载…", &[]);
+    s.grid = Grid::new(title, &[]);
+    if q.mode == "files" {
+        if data::private_path(&q.path) { s.grid.title = "个人空间"; }
+        s.grid.current_path = data::directory_label(&q.path);
+    }
     display(ui, &mut s);
     let client = ctx.client()?;
     b.set_busy(true);
@@ -438,6 +511,9 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
                         r["url_path"].as_str().ok_or("未返回链接")?
                     );
                 }
+                "share-delete" => {
+                    check(client.post::<Value, _>("/file/share-link/delete", &json!({"ids": share_ids})).await?)?;
+                }
                 "revoke" => {
                     check(
                         client
@@ -498,7 +574,17 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
             Ok(link)
         }
         .await;
-        let grid = data::load(&client, &q).await;
+        let mut query = q;
+        let mut grid = data::load(&client, &query).await;
+        if query.mode == "shares" && query.page > 1 {
+            if let Ok(page) = &grid {
+                let last = ((page.total - 1).max(0) / 50 + 1) as i32;
+                if query.page > last {
+                    query.page = last;
+                    grid = data::load(&client, &query).await;
+                }
+            }
+        }
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let mut s = state.lock().unwrap();
             // 请求返回前可能已切页或重新登录，过期结果不能覆盖当前页面。
@@ -521,14 +607,20 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
             }
             match grid {
                 Ok(g) => {
+                    if query.mode == "shares" { s.q.page = query.page; }
+                    crate::diagnostics::record("DEBUG", "文件", format!("{} · 第 {} 页 · {} 行", s.q.mode, s.q.page, g.rows.len()));
                     if s.q.mode == "upload-space" {
                         s.q.path = g.remote.clone();
                     }
                     s.grid = g;
-                    display(&ui, &mut s)
+                    display(&ui, &mut s);
+                    if s.q.mode == "files" && ui.get_library() {
+                        s.previews = thumbnails::start(&ui, &context, &state, &s);
+                    }
                 }
                 Err(e) => {
-                    b.set_description("加载失败，请刷新重试".into());
+                    crate::panels::log("文件", "读取页面数据", false);
+                    b.set_load_failed(true);
                     ui.set_notice(e.into());
                 }
             }

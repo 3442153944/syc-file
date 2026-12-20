@@ -1228,9 +1228,13 @@ name = "filesync-native"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
  "image",
  "notify",
  "reqwest",
+ "resvg",
  "rfd",
  "serde",
  "serde_json",
@@ -1238,8 +1242,12 @@ dependencies = [
  "slint-build",
  "sys_core",
  "tauri-winres",
+ "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "uuid",
+ "windows-sys 0.61.2",
+ "winreg",
 ]
 
 [[package]]
@@ -2415,6 +2423,9 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "color_quant",
+ "gif",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
@@ -2841,6 +2852,12 @@ name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+
+[[package]]
+name = "minisign-verify"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "beec7eed7f5c4e28fcd0d431e33deda1cc005573e05cf652d00039e7a8877075"
 
 [[package]]
 name = "miniz_oxide"
@@ -4679,6 +4696,7 @@ checksum = "1c513481458768be8e3521948c1d00d3b90b6a56df93790a77773c69cbda1a60"
 dependencies = [
  "const-field-offset",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",
@@ -5040,6 +5058,7 @@ dependencies = [
  "http-body",
  "libc",
  "memmap2",
+ "minisign-verify",
  "netstat2",
  "rayon",
  "reqwest",
@@ -5048,6 +5067,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sysinfo",
+ "tempfile",
  "tokio",
  "tokio-tungstenite",
  "tokio-util",

@@ -37,17 +37,38 @@ async fn controlled(
 }
 
 pub fn start(
-    ui: &AppWindow,
+    _ui: &AppWindow,
     ctx: &Context,
     state: &Shared,
     action: &str,
     item: Item,
     provided: Option<Vec<std::path::PathBuf>>,
 ) -> Result<(), String> {
+    enqueue(ctx, state, action, item, provided)
+}
+
+/// 托盘和资源管理器入口只依赖当前会话和进程内任务列表。
+pub(super) fn quick(
+    ctx: &Context,
+    state: &Shared,
+    files: Option<Vec<std::path::PathBuf>>,
+) -> Result<(), String> {
+    enqueue(ctx, state, "quick", Item::default(), files)
+}
+
+fn enqueue(
+    ctx: &Context,
+    state: &Shared,
+    action: &str,
+    item: Item,
+    provided: Option<Vec<std::path::PathBuf>>,
+) -> Result<(), String> {
+    if crate::update::blocked() {
+        return Err("请先完成客户端更新".into());
+    }
     ctx.client()?;
     let generation = ctx.generation();
     let context = ctx.clone();
-    let weak = ui.as_weak();
     let action = action.to_string();
     let state = state.clone();
     // 打开文件选择器前固定上传目录，避免等待期间切换页面改变目标路径。
@@ -61,8 +82,11 @@ pub fn start(
         if action == "pick" {
             if let Some(f) = dialog.pick_folder().await {
                 let path = f.path().to_string_lossy().into_owned();
-                let _ = weak.upgrade_in_event_loop(move |ui| {
-                    if context.generation() == generation {
+                let _ = slint::invoke_from_event_loop(move || {
+                    if context.generation() != generation {
+                        return;
+                    }
+                    if let Some(ui) = crate::shell::main_window() {
                         ui.global::<LibraryBridge>().set_folder(path.into());
                     }
                 });
@@ -120,10 +144,24 @@ pub fn start(
                 s.jobs.len() - 1
             };
             let quick = action == "quick";
+            let started = Instant::now();
+            let total_bytes = if quick {
+                tokio::fs::metadata(path).await.ok().map_or(0, |m| m.len() as i64)
+            } else { 0 };
+            crate::diagnostics::record("INFO", "传输", format!("任务 #{} · {kind}开始", index + 1));
+            if quick {
+                let shared = state.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let s = shared.lock().unwrap();
+                    if s.generation == generation {
+                        quick_tasks::update(&s, index, Some((0, total_bytes, Duration::ZERO)));
+                    }
+                });
+            }
             // 限制发送到界面线程的进度更新频率，最后一次更新不受间隔限制。
             let last = Mutex::new(None::<Instant>);
             let shared = state.clone();
-            let window = weak.clone();
+            let session = context.clone();
             let progress: upload::ProgressFn = Arc::new(move |sent, total| {
                 let mut last = last.lock().unwrap();
                 if sent != total && last.is_some_and(|t| t.elapsed() < Duration::from_millis(200)) {
@@ -131,7 +169,11 @@ pub fn start(
                 }
                 *last = Some(Instant::now());
                 let shared = shared.clone();
-                let _ = window.upgrade_in_event_loop(move |ui| {
+                let current = session.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if current.generation() != generation {
+                        return;
+                    }
                     let mut s = shared.lock().unwrap();
                     if s.generation != generation {
                         return;
@@ -141,11 +183,14 @@ pub fn start(
                         return;
                     }
                     job[2] = format!("{} / {}", data::size(sent), data::size(total));
-                    ui.global::<LibraryBridge>()
-                        .set_progress(format!("{} · {} · {}", job[1], job[0], job[2]).into());
-                    if s.q.mode == "active" || (s.q.mode == "quick-share" && quick) {
-                        // 刷新会重新进入事件分发并获取状态锁，必须先释放当前锁。
-                        drop(s);
+                    if quick {
+                        quick_tasks::update(&s, index, Some((sent, total, started.elapsed())));
+                    }
+                    let refresh = s.q.mode == "active";
+                    // 刷新会重新进入事件分发并获取状态锁，必须先释放当前锁。
+                    drop(s);
+                    let Some(ui) = crate::shell::main_window() else { return };
+                    if refresh && ui.get_library() {
                         ui.global::<LibraryBridge>().invoke_action("refresh".into());
                     }
                 });
@@ -194,11 +239,10 @@ pub fn start(
             .await;
             let shared = state.clone();
             let current = context.clone();
-            let _ = weak.upgrade_in_event_loop(move |ui| {
+            let _ = slint::invoke_from_event_loop(move || {
                 if current.generation() != generation {
                     return;
                 }
-                let b = ui.global::<LibraryBridge>();
                 let mut s = shared.lock().unwrap();
                 if s.generation != generation {
                     return;
@@ -208,20 +252,41 @@ pub fn start(
                 }
                 let job = &mut s.jobs[index];
                 match result {
-                    Ok(link) => {
-                        job[3] = "已完成".into();
-                        if !link.is_empty() {
-                            b.set_share(link.into());
-                        }
-                    }
+                    Ok(_) => job[3] = "已完成".into(),
                     Err(e) if e == "已取消" => job[3] = e,
                     Err(e) => job[3] = format!("失败 · {e}"),
                 }
-                let msg = format!("{} · {}", name, job[3]);
-                b.set_progress(msg.clone().into());
-                ui.set_notice(msg.into());
-                if s.q.mode == "active" || (s.q.mode == "quick-share" && quick) {
-                    drop(s);
+                let done = job[3] == "已完成";
+                let outcome = if done { "完成" } else if job[3] == "已取消" { "取消" } else { "失败" };
+                let mut msg = if quick && outcome == "失败" {
+                    format!("快传 {name} 上传失败")
+                } else if quick {
+                    format!("快传 {name} 已{outcome}")
+                } else {
+                    format!("{} · {}", name, job[3])
+                };
+                crate::diagnostics::record(if outcome == "失败" { "ERROR" } else { "INFO" },
+                    "传输", format!("任务 #{} · {kind}{outcome} · {} ms", index + 1, started.elapsed().as_millis()));
+                if quick {
+                    quick_tasks::update(&s, index, done.then_some((total_bytes, total_bytes, started.elapsed())));
+                }
+                let link = s.links[index].clone();
+                let refresh = s.q.mode == "active";
+                drop(s);
+                // 复制链接和更新快传浮窗不能依赖主窗口的生命周期。
+                if quick && !link.is_empty() {
+                    let copied = super::copy_link(link).is_ok();
+                    crate::panels::log("快传", "复制分享链接", copied);
+                    msg.push_str(if copied {
+                        "，链接已复制"
+                    } else {
+                        "，可在任务列表复制链接"
+                    });
+                }
+                crate::shell::notice(&msg);
+                let Some(ui) = crate::shell::main_window() else { return };
+                let b = ui.global::<LibraryBridge>();
+                if refresh && ui.get_library() {
                     b.invoke_action("refresh".into());
                 }
             });

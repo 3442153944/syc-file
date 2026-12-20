@@ -180,6 +180,12 @@ impl Grid {
     ) -> Decoration {
         let p = &self.render_plan;
         let mut d = Decoration::default();
+        // 标题占第 0 行。只给可见数据行的首列取图层，显式单元格样式仍可覆盖。
+        if c == 0 && r > 0 {
+            if let Some(&icon) = self.row_icons.get((r - 1) as usize) {
+                d.params[3] = icon as f32;
+            }
+        }
         let mut fill = None;
         let mut label = None;
         for (scope, style) in [

@@ -9,6 +9,9 @@ export global Nodes {
     // 弹层跟随实际触发按钮的位置，登录页与工作区的工具栏高度可以不同。
     in-out property <length> anchor-x;
     in-out property <length> anchor-y;
+    // 仅工作区导航悬停时为临时弹层，点击或进入节点编辑、确认流程后恢复模态。
+    in-out property <bool> hover-open;
+    in-out property <bool> over-panel;
     public function show-at(right-edge: length, bottom-edge: length) {
         self.anchor-x = right-edge;
         self.anchor-y = bottom-edge;
@@ -20,6 +23,8 @@ export global Nodes {
     callback detect();
     callback refresh-current();
     public function open(index:int) {
+        self.hover-open = false;
+        self.over-panel = false;
         self.pending = "";
         self.error = "";
         self.panel = index;

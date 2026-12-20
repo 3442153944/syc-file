@@ -56,7 +56,7 @@ impl ClientRuntime {
 }
 
 async fn read_response(req: RequestBuilder) -> Result<Value> {
-    let mut response = req.send().await.map_err(|_| OFFLINE)?;
+    let mut response = super::api::debug::send(req).await.map_err(|_| OFFLINE)?;
     let status = response.status();
     if status.is_server_error() || status.as_u16() == 429 {
         return Err(OFFLINE.into());
@@ -71,6 +71,7 @@ async fn read_response(req: RequestBuilder) -> Result<Value> {
         }
         bytes.extend_from_slice(&part);
     }
+    if let Ok(text) = std::str::from_utf8(&bytes) { super::api::debug::log_text("控制请求", text); }
     let v: Value = serde_json::from_slice(&bytes).map_err(|_| "服务器返回格式错误")?;
     match v["code"].as_i64() {
         Some(200 | 202) => Ok(v),

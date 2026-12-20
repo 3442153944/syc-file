@@ -53,7 +53,6 @@ keyring = { version = "3", features = ["windows-native", "apple-native", "sync-s
 # 共享操作内核：文件校验、上传执行、会话恢复和多路径调度均由 sys_core 维护。
 # chunked_uploader.rs 只适配本机 HTTP、配置、日志与取消策略。
 sys_core = { path = "../../sys_core", features = ["client_core"] }
-tauri-plugin-updater = "=2.13.3"
 
 
 # 剪贴板文件路径读取（CF_HDROP）：粘贴快传对大文件走原路径零拷贝上传。

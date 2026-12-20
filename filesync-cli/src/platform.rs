@@ -27,6 +27,7 @@ fn wireguard() -> Result<PathBuf> {
     [
         base.join("wireguard.exe"),
         base.join("wireguard/wireguard.exe"),
+        base.join("../wireguard/wireguard.exe"),
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../web-view/src-tauri/resources/wireguard/wireguard.exe"),
     ]

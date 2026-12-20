@@ -21,22 +21,21 @@ pub async fn measure(server: &str) -> Result<Snapshot, String> {
         )
     };
     let start = Instant::now();
-    let result = client
-        .post(url("upload"))
-        .body(vec![0u8; SIZE])
-        .send()
+    let result = crate::diagnostics::send("POST 上传测速", client.post(url("upload")).body(vec![0u8; SIZE]))
         .await
         .and_then(reqwest::Response::error_for_status)
         .map_err(|_| "上传测速请求失败")?;
-    let data: Value = result.json().await.map_err(|_| "上传测速响应格式错误")?;
+    let text = result.text().await.map_err(|_| "上传测速响应读取失败")?;
+    if crate::diagnostics::debug_enabled() {
+        crate::diagnostics::record("DEBUG", "HTTP", format!("← 上传测速 body={text}"));
+    }
+    let data: Value = serde_json::from_str(&text).map_err(|_| "上传测速响应格式错误")?;
     if data["code"] != 200 || data["data"]["bytes"] != SIZE {
         return Err("上传样本大小与响应不符".into());
     }
     let upload = SIZE as f64 / start.elapsed().as_secs_f64().max(0.000001);
     let start = Instant::now();
-    let mut result = client
-        .get(url("download"))
-        .send()
+    let mut result = crate::diagnostics::send("GET 下载测速", client.get(url("download")))
         .await
         .and_then(reqwest::Response::error_for_status)
         .map_err(|_| "下载测速请求失败")?;

@@ -1,10 +1,89 @@
-import { ToolRow } from "@ui/components/page-layout.slint";
 import { Theme } from "@ui/theme.slint";
 import { LibraryAction } from "@ui/library/action.slint";
+import { LibraryBridge as B } from "@ui/library/bridge.slint";
+import { DataTable } from "@ui/components/data-table.slint";
+import { YlCheckbox } from "@ui/components/yl-checkbox.slint";
 
-export component ShareActions inherits ToolRow {
+// 行视图会随滚动复用。勾选状态始终来自当前页模型，避免按钮内部状态残留。
+component ShareCheck inherits YlCheckbox {
+    controlled: true;
+}
+
+export component ShareActions inherits HorizontalLayout {
+    horizontal-stretch: 0;
     spacing: Theme.rpx(8);
-    LibraryAction { text: "复制链接"; command: "copy"; requires-selection: true; }
-    LibraryAction { text: "撤销分享"; command: "revoke"; requires-selection: true; }
-    Rectangle { horizontal-stretch: 1; }
+    LibraryAction {
+        text: B.share-count > 0 ? "删除已选（" + B.share-count + "）" : "删除已选";
+        command: "share-delete-checked";
+        enabled: B.share-count > 0 && B.prompt == "";
+    }
+}
+
+export component ShareTable inherits Rectangle {
+    min-height: Theme.rpx(128);
+    vertical-stretch: 1;
+    background: Theme.surface;
+    border-width: Theme.line;
+    border-color: Theme.border;
+    border-radius: Theme.rpx(8);
+    private property <length> pixel: 1phx;
+    private property <bool> ready: !B.busy && B.prompt == "";
+    checks := Rectangle {
+        x: Theme.line; y: Theme.line;
+        width: Theme.rpx(42);
+        height: parent.height - 2 * Theme.line;
+        clip: true;
+        TouchArea { scroll-event(event) => { return table.scroll(event); } }
+        header := Rectangle {
+            y: 0;
+            height: table.frame.row-height * root.pixel;
+            background: Theme.bg;
+            ShareCheck {
+                description: "全选本页过期记录";
+                enabled: root.ready && B.share-expired-count > 0;
+                checked: B.share-expired-count > 0 && B.share-count == B.share-expired-count;
+                partial: B.share-count > 0 && !self.checked;
+                toggled(value) => { B.mark-share(-1, value); }
+            }
+            Rectangle { y: parent.height - Theme.line; height: Theme.line; background: Theme.border; }
+        }
+        Rectangle {
+            y: header.height; height: max(0, parent.height - self.y); clip: true;
+            // 使用已展示帧的实际行边界，保证滚动和行高调整时勾选对应正确的分享记录。
+            for slot in max(0, table.frame.edges.length - 1) : row := Rectangle {
+                private property <int> index: table.frame.first-row + slot;
+                y: table.frame.edges[slot] * root.pixel;
+                height: (table.frame.edges[slot + 1] - table.frame.edges[slot]) * root.pixel;
+                background: row.index == B.selected ? Theme.soft : mod(row.index, 2) == 0 ? Theme.surface : Theme.stripe;
+                if row.index < B.share-expired.length && B.share-expired[row.index] : ShareCheck {
+                    description: "选择过期记录";
+                    enabled: root.ready;
+                    checked: B.share-checked[row.index];
+                    toggled(value) => { B.mark-share(row.index, value); }
+                }
+                Rectangle { y: parent.height - Theme.line; height: Theme.line; background: Theme.border; }
+            }
+        }
+        Rectangle { x: parent.width - Theme.line; width: Theme.line; background: Theme.border; }
+    }
+    table := DataTable {
+        x: checks.x + checks.width; y: Theme.line;
+        width: max(Theme.line, root.width - self.x - Theme.line);
+        height: checks.height;
+        scroll-key: "shares:" + B.current;
+        empty-text: B.busy ? "正在读取…" : B.load-failed ? "加载失败" : "暂无分享记录";
+        columns: B.columns; widths: B.widths; rows: B.rows;
+        selected <=> B.selected;
+        actions: ["复制链接", "撤销分享"];
+        actions-enabled: root.ready;
+        action-label(i, name) => {
+            return name == "撤销分享" && i >= 0 && i < B.share-expired.length && B.share-expired[i] ? "删除记录" : name;
+        }
+        action-enabled(i, name) => {
+            return i >= 0 && i < B.share-active.length && (B.share-active[i] || (name == "撤销分享" && B.share-expired[i]));
+        }
+        row-action(i, name) => {
+            B.action(name == "复制链接" ? "copy" : B.share-expired[i] ? "share-delete" : "revoke");
+        }
+    }
 }

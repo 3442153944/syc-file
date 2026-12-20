@@ -259,6 +259,14 @@ fun AboutScreen(
                     AboutInfoRow("设备 ID", deviceId)
                     HorizontalDivider()
                     AboutInfoRow("技术栈", "Kotlin · Jetpack Compose")
+                    HorizontalDivider()
+                    TextButton(onClick = {
+                        val url = Uri.parse("https://beian.mps.gov.cn/#/query/webSearch?code=51050302000138")
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url)) }
+                            .onFailure { Toast.makeText(context, "无法打开公安备案查询页", Toast.LENGTH_SHORT).show() }
+                    }) {
+                        Text("川公网安备51050302000138号")
+                    }
                 }
             }
 

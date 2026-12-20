@@ -12,6 +12,7 @@ export component AuthField inherits Rectangle {
     in-out property <string> text <=> editor.text;
     private property <bool> revealed;
     callback accepted();
+    callback edited();
     forward-focus: editor;
     height: Theme.rpx(28) + Theme.rpx(40);
     public function reset() {
@@ -29,7 +30,7 @@ export component AuthField inherits Rectangle {
         border-color: editor.has-focus || toggle.hovered ? Theme.primary : Theme.border;
         background: Theme.surface;
         Rectangle {
-            x: Theme.rpx(14); width: parent.width - self.x - toggle.width; clip: true;
+            x: Theme.rpx(14); width: parent.width - self.x - parent.height; clip: true;
             Text {
                 width: 100%; horizontal-alignment: left; text: root.hint; color: Theme.muted.transparentize(0.3);
                 visible: editor.text == "" && editor.preedit-text == "";
@@ -45,6 +46,7 @@ export component AuthField inherits Rectangle {
                 selection-background-color: Theme.primary;
                 selection-foreground-color: Theme.on-brand;
                 enabled: root.enabled;
+                edited => { root.edited(); }
                 accessible-label: root.label;
                 input-type: root.secret && !root.revealed ? InputType.password : InputType.text;
                 cursor-position-changed(pos) => {
@@ -56,7 +58,12 @@ export component AuthField inherits Rectangle {
         }
         toggle := YlButton {
             variant: YlButtonStyle.icon-only;
-            x: parent.width - self.width; width: parent.height;
+            // 清空和切换明文共用输入框焦点，不插入额外的键盘停靠点。
+            focusable: false;
+            // 右侧预留与输入框等高的方形区域，悬停背景四周等距内缩。
+            height: parent.height - 2 * Theme.rpx(4);
+            width: self.height;
+            x: parent.width - self.width - self.y;
             y: (parent.height - self.height) / 2;
             visible: root.secret || root.text != "";
             enabled: root.enabled && self.visible;
@@ -65,7 +72,7 @@ export component AuthField inherits Rectangle {
             clicked => {
                 editor.focus();
                 if root.secret { root.revealed = !root.revealed; }
-                else { root.reset(); }
+                else { root.reset(); root.edited(); }
             }
         }
     }
