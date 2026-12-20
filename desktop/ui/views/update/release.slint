@@ -15,7 +15,7 @@ export global ReleaseBridge {
     in-out property <string> target;
     in-out property <string> destination: "D:/更新包";
     in-out property <string> version;
-    in-out property <string> code;
+    pure callback version-code(string) -> string;
     in-out property <string> minimum: "0";
     in-out property <string> notes;
     in-out property <bool> mandatory;
@@ -26,6 +26,8 @@ export global ReleaseBridge {
 }
 
 export component ReleaseForm inherits VerticalLayout {
+    vertical-stretch: 0;
+    alignment: start;
     spacing: Theme.rpx(8);
     min-width: 0;
     private property <bool> android: B.platform == "android";
@@ -45,7 +47,7 @@ export component ReleaseForm inherits VerticalLayout {
     }
     if ReleaseBridge.package-name != "" : Text {
         text: ReleaseBridge.package-name + "  ·  " + ReleaseBridge.target;
-        color: Theme.text; wrap: char-wrap;
+        color: Theme.text; wrap: char-wrap; vertical-stretch: 0;
     }
     ToolRow {
         Text { text: "版本名"; color: Theme.muted; vertical-alignment: center; }
@@ -54,7 +56,11 @@ export component ReleaseForm inherits VerticalLayout {
             width: Theme.rpx(120); enabled: root.unlocked && root.android;
         }
         Text { text: "版本号"; color: Theme.muted; vertical-alignment: center; }
-        LineEdit { text <=> ReleaseBridge.code; width: Theme.rpx(112); enabled: root.unlocked && root.android; }
+        Text {
+            private property <string> code: ReleaseBridge.version-code(ReleaseBridge.version);
+            text: self.code == "" ? "—" : self.code;
+            color: Theme.text; vertical-alignment: center; min-width: Theme.rpx(72);
+        }
         Text { text: "最低版本号"; color: Theme.muted; vertical-alignment: center; }
         LineEdit { text <=> ReleaseBridge.minimum; width: Theme.rpx(110); enabled: root.unlocked; }
         CheckBox { text: "强制更新"; checked <=> ReleaseBridge.mandatory; enabled: root.unlocked; }

@@ -10,6 +10,7 @@ fn main() -> std::io::Result<()> {
             unix::net::{UnixListener, UnixStream},
         },
         path::PathBuf,
+        process::{Command, Stdio},
         time::{Duration, Instant},
     };
     use sys_core::client_core::{sync::SyncHost, transfer};
@@ -22,7 +23,88 @@ fn main() -> std::io::Result<()> {
         .split(',')
         .map(|s| s.parse().unwrap())
         .collect();
+    let package = args.next().unwrap_or_default();
+    let package = if !package.is_empty()
+        && package
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
+    {
+        package
+    } else {
+        String::new()
+    };
     assert!(uid % 100000 >= 10000 && uid % 100000 < 20000);
+    let mut notify_fd: libc::c_int = -1;
+    if !package.is_empty() {
+        let mut fds = [0 as libc::c_int; 2];
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        match unsafe { libc::fork() } {
+            -1 => {
+                unsafe {
+                    libc::close(fds[0]);
+                    libc::close(fds[1]);
+                }
+                return Err(io::Error::last_os_error());
+            }
+            0 => {
+                unsafe { libc::close(fds[0]) };
+                notify_fd = fds[1];
+            }
+            _ => {
+                unsafe { libc::close(fds[1]) };
+                match unsafe { libc::fork() } {
+                    -1 => {
+                        unsafe { libc::close(fds[0]) };
+                        return Err(io::Error::last_os_error());
+                    }
+                    0 => {
+                        // 权限受限的常驻看护进程：只负责用 root 重新拉起前台通知服务。
+                        unsafe { libc::setsid() };
+                        let component = format!("{package}/.service.SyncKeepAliveService");
+                        let user = (uid / 100000).to_string();
+                        let mut byte = [0u8; 1];
+                        loop {
+                            let n = unsafe { libc::read(fds[0], byte.as_mut_ptr().cast(), 1) };
+                            if n == 0 {
+                                break;
+                            }
+                            if n < 0 {
+                                if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                                    continue;
+                                }
+                                break;
+                            }
+                            let _ = Command::new("/system/bin/am")
+                                .args([
+                                    "start-foreground-service",
+                                    "--user",
+                                    &user,
+                                    "-n",
+                                    &component,
+                                ])
+                                .stdin(Stdio::null())
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .status();
+                        }
+                        return Ok(());
+                    }
+                    _ => {
+                        unsafe { libc::close(fds[0]) };
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    } else {
+        match unsafe { libc::fork() } {
+            -1 => return Err(io::Error::last_os_error()),
+            0 => {}
+            _ => return Ok(()),
+        }
+    }
     unsafe {
         libc::umask(0o077);
         assert_eq!(libc::setgroups(groups.len(), groups.as_ptr()), 0);
@@ -30,12 +112,6 @@ fn main() -> std::io::Result<()> {
         assert_eq!(libc::setuid(uid), 0);
         assert_eq!(libc::geteuid(), uid);
         assert_eq!(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0);
-    }
-    // 工作进程脱离终端后，启动程序即可返回。
-    match unsafe { libc::fork() } {
-        -1 => return Err(io::Error::last_os_error()),
-        0 => {}
-        _ => return Ok(()),
     }
     unsafe {
         libc::setsid();
@@ -57,9 +133,12 @@ fn main() -> std::io::Result<()> {
     let mut wifi_until: Option<Instant> = None;
     let mut running = false;
     let mut attached = false;
+    let mut client_pid: libc::pid_t = 0;
+    let mut client_lost = false;
+    let mut last_restart: Option<Instant> = None;
     let startup = Instant::now();
     let exe = env::current_exe()?;
-    let read = |s: &mut UnixStream| -> io::Result<Value> {
+    let read = |s: &mut UnixStream| -> io::Result<(Value, libc::pid_t)> {
         let mut peer: libc::ucred = unsafe { std::mem::zeroed() };
         let mut len = std::mem::size_of_val(&peer) as libc::socklen_t;
         if unsafe {
@@ -85,9 +164,36 @@ fn main() -> std::io::Result<()> {
         }
         let mut data = vec![0; n as usize];
         s.read_exact(&mut data)?;
-        Ok(serde_json::from_slice(&data)?)
+        Ok((serde_json::from_slice(&data)?, peer.pid))
+    };
+    let client_alive = |pid: libc::pid_t| -> bool {
+        if pid <= 0 {
+            return false;
+        }
+        fs::read(format!("/proc/{pid}/cmdline"))
+            .map(|bytes| bytes.windows(12).any(|part| part == b":client_core"))
+            .unwrap_or(false)
     };
     while exe.exists() && path.exists() {
+        if client_pid != 0 && !client_alive(client_pid) {
+            client_pid = 0;
+            client_lost = true;
+        }
+        if client_lost
+            && notify_fd >= 0
+            && last_restart
+                .map_or(true, |at| at.elapsed() >= Duration::from_secs(5))
+        {
+            last_restart = Some(Instant::now());
+            let active = host
+                .command(home.clone(), json!({"op":"plan"}))
+                .ok()
+                .and_then(|plan| plan.get("active").and_then(Value::as_bool))
+                .unwrap_or(false);
+            if active {
+                let _ = unsafe { libc::write(notify_fd, b"S".as_ptr().cast(), 1) };
+            }
+        }
         // Wi-Fi 授权过期只停止受限同步，不能中断用户单独提交的快传。
         if wifi_until.is_some_and(|d| Instant::now() >= d) {
             host = SyncHost::default();
@@ -102,15 +208,17 @@ fn main() -> std::io::Result<()> {
             events: libc::POLLIN,
             revents: 0,
         };
-        if unsafe { libc::poll(&mut poll, 1, 1000) } <= 0 {
+        if unsafe { libc::poll(&mut poll, 1, 250) } <= 0 {
             continue;
         }
         let Ok((mut stream, _)) = server.accept() else {
             continue;
         };
-        let Ok(input) = read(&mut stream) else {
+        let Ok((input, peer_pid)) = read(&mut stream) else {
             continue;
         };
+        client_pid = peer_pid;
+        client_lost = false;
         // 所有业务命令固定使用本次启动绑定的私有目录，忽略客户端传来的存储路径。
         let op = input["op"].as_str().unwrap_or_default().to_owned();
         let stop = op == "shutdown";

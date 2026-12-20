@@ -76,12 +76,19 @@ Function WaitForOldProcess
   StrCmp $2 0 0 opened
   StrCmp $3 87 done failed
 opened:
+  ; PID 已退出但句柄尚未释放时，仍可能打开进程，不能再依赖映像路径查询成功。
+  System::Call 'kernel32::WaitForSingleObject(p r2, i 0) i.r7'
+  StrCmp $7 0 close_handle
   StrCpy $4 ${NSIS_MAX_STRLEN}
   System::Call 'kernel32::QueryFullProcessImageNameW(p r2, i 0, w .r5, *i r4) i.r6'
+  StrCmp $6 0 query_failed
   StrCpy $7 1
-  StrCmp $6 0 close_handle
   StrCmp $5 "$INSTDIR\${APP}" 0 close_handle
   System::Call 'kernel32::WaitForSingleObject(p r2, i 60000) i.r7'
+  Goto close_handle
+query_failed:
+  ; 进程也可能恰好在查询路径时退出，按同一进程句柄的最终状态判断。
+  System::Call 'kernel32::WaitForSingleObject(p r2, i 0) i.r7'
 close_handle:
   System::Call 'kernel32::CloseHandle(p r2)'
   StrCmp $7 0 done
@@ -91,10 +98,14 @@ failed:
 done:
 FunctionEnd
 
-; 安装前结束旧的客户端和命令行进程，避免覆盖程序文件时被占用。
-!macro KillOldProcesses
-  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /IM "${APP}"'
-  Pop $0
+; 应用内升级由旧客户端启动安装器。按进程树结束父进程会把安装器一起结束。
+!macro WaitForUpdate
+  ${If} $WaitPid != ""
+    Call WaitForOldProcess
+  ${Else}
+    nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /IM "${APP}"'
+    Pop $0
+  ${EndIf}
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /IM "syc.exe"'
   Pop $0
   Sleep 300
@@ -148,9 +159,17 @@ FunctionEnd
 ; 在同一卷内先暂存再替换。被占用的文件不会强制解锁。
 !macro ReplacePayload filename target
   ${If} ${FileExists} "$INSTDIR\${target}"
+    ; 进程刚退出时，系统可能仍在释放可执行文件的映射。只重试当前文件。
+    StrCpy $R6 20
+retry_${filename}:
     ClearErrors
     Rename "$INSTDIR\${target}" "${WORK}\${filename}.old"
-    IfErrors rollback
+    IfErrors 0 replaced_${filename}
+    IntOp $R6 $R6 - 1
+    StrCmp $R6 0 rollback
+    Sleep 100
+    Goto retry_${filename}
+replaced_${filename}:
   ${EndIf}
   ClearErrors
   Rename "${WORK}\${filename}.new" "$INSTDIR\${target}"
@@ -170,8 +189,7 @@ Section "私有云"
   SetShellVarContext all
   SetRegView 64
   Call ValidateDirectory
-  !insertmacro KillOldProcesses
-  Call WaitForOldProcess
+  !insertmacro WaitForUpdate
   IfFileExists "${WORK}\*.*" failed
   ${If} $Existing == 1
     !insertmacro StopFileSyncTunnel
@@ -250,9 +268,10 @@ Section "私有云"
   Delete "${WORK}\uninstall.old"
   RMDir "${WORK}"
   ${If} $Restart == 1
-    ; 交给现有资源管理器的普通用户令牌启动，不把安装器的管理员令牌传给应用。
+    ; 直接启动刚替换的客户端，避免只确认 Explorer 已启动而实际客户端未启动。
+    SetOutPath "$INSTDIR"
     ClearErrors
-    Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APP}"'
+    Exec '"$INSTDIR\${APP}"'
     IfErrors restart_failed
   ${EndIf}
   ${If} $LinkFailed == 1

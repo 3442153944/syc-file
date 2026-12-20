@@ -61,7 +61,6 @@ pub(super) fn leave(ui: &AppWindow) {
     r.set_package_name("".into());
     r.set_target("".into());
     r.set_version("".into());
-    r.set_code("".into());
     r.set_minimum("0".into());
     r.set_notes("".into());
     r.set_mandatory(false);
@@ -155,17 +154,24 @@ async fn upload_package(
     Ok(receipt)
 }
 
+// 与 Android 的 appVersionCode 和 Vue 发布页共用主×10000 + 次×100 + 修订的规则。
+fn release_code(version: &str) -> Option<u64> {
+    version_code(version.trim()).filter(|&n| n > 0)
+}
+
 fn payload(r: &ReleaseBridge<'_>, platform: &str) -> Result<Value, String> {
     let version = r.get_version().trim().to_owned();
-    let code = r.get_code().trim().parse::<i64>().ok().filter(|n| *n > 0).ok_or("请填写正整数版本号")?;
-    let minimum = r.get_minimum().trim().parse::<i64>().ok()
-        .filter(|n| *n >= 0 && *n <= code).ok_or("最低版本号应在 0 与当前版本号之间")?;
-    if version.is_empty() { return Err("请填写版本名".into()); }
+    let code = release_code(&version).ok_or("请填写有效的版本名，例如 2.0.0")?;
+    let minimum = r.get_minimum();
+    let minimum = match minimum.trim() {
+        "" => 0,
+        value => value.parse::<u64>().ok().filter(|&n| n <= code)
+            .ok_or("最低版本号应在 0 与当前版本号之间")?,
+    };
     DRAFT.with_borrow(|s| {
         let p = s.package.as_ref().ok_or("请先选择安装包")?;
         let f = s.receipt.as_ref().ok_or("请先上传安装包")?;
-        if p.platform != platform || (platform != "android"
-            && (p.version != version || version_code(&version) != Some(code as u64)))
+        if p.platform != platform || (platform != "android" && p.version != version)
         {
             return Err("安装包与待发布目标不一致".into());
         }
@@ -199,8 +205,10 @@ fn finish(ui: &AppWindow, ctx: &Context, result: Result<Outcome, String>) {
             } else {
                 format!("{} · {}", p.bundle, p.arch).into()
             });
-            r.set_code(version_code(&p.version).map(|n| n.to_string()).unwrap_or_default().into());
-            r.set_version(p.version.as_str().into());
+            // 通用 APK 文件名不含版本时，保留用户在选包前输入的版本名。
+            if !p.version.is_empty() || p.platform != "android" {
+                r.set_version(p.version.as_str().into());
+            }
             r.set_status("".into());
             r.set_progress(0.);
             DRAFT.with_borrow_mut(|s| s.package = Some(p));
@@ -256,7 +264,7 @@ fn action(ui: &AppWindow, ctx: &Context, cmd: &str) -> Result<(), String> {
             let value = payload(&r, &platform)?;
             r.set_prompt(format!("确认上架 {} · {} · {}（版本号 {}）？{}同一目标的相同版本将被替换。",
                 r.get_target(), value["file_name"].as_str().unwrap_or_default(),
-                r.get_version(), r.get_code(), if r.get_mandatory() { "这是强制更新。" } else { "" }).into());
+                r.get_version(), value["version_code"], if r.get_mandatory() { "这是强制更新。" } else { "" }).into());
             DRAFT.with_borrow_mut(|s| s.review = Some(value));
             return Ok(());
         }
@@ -320,6 +328,9 @@ fn action(ui: &AppWindow, ctx: &Context, cmd: &str) -> Result<(), String> {
 }
 
 pub fn install(ui: &AppWindow, ctx: Context) {
+    ui.global::<ReleaseBridge>().on_version_code(|version| {
+        release_code(&version).map(|n| n.to_string()).unwrap_or_default().into()
+    });
     let weak = ui.as_weak();
     ui.global::<ReleaseBridge>().on_action(move |cmd| {
         let Some(ui) = weak.upgrade() else { return };
@@ -327,4 +338,13 @@ pub fn install(ui: &AppWindow, ctx: Context) {
             ui.global::<ReleaseBridge>().set_status(error.into());
         }
     });
+}
+
+#[test]
+fn android_version_matches_gradle() {
+    assert_eq!(release_code("1.6.2"), Some(10602));
+    assert_eq!(release_code("2.0.0"), Some(20000));
+    assert_eq!(release_code(" 2.0.1 "), Some(20001));
+    assert_eq!(release_code("2.0."), None);
+    assert_eq!(release_code(""), None);
 }

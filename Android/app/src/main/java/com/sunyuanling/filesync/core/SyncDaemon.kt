@@ -86,7 +86,8 @@ internal object SyncDaemon {
                 .split(Regex("\\s+")).joinToString(",") { it.toInt().toString() }
         }
         fun quote(path: File) = "'" + path.absolutePath.replace("'", "'\\''") + "'"
-        val cmd = "exec ${quote(bin)} ${Process.myUid()} ${quote(root)} $gids </dev/null >/dev/null 2>&1"
+        val packageName = ctx.packageName.replace("'", "'\\''")
+        val cmd = "exec ${quote(bin)} ${Process.myUid()} ${quote(root)} $gids '$packageName' </dev/null >/dev/null 2>&1"
         val launched = runCatching {
             val p = ProcessBuilder("su", "-c", cmd).start()
             p.outputStream.close()
