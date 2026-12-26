@@ -1,10 +1,12 @@
 //! 进程持有账号和传输服务。窗口只保留弱引用，关闭后由 Slint 释放整棵控件树。
+use crate::lifecycle::app;
+use crate::windows::{MAIN, QUICK};
 use crate::{
-    AppWindow, Context, HotkeyBridge, Overview, QuickWindow, Theme, about, auth, avatar,
+    AppWindow, HotkeyBridge, Overview, QuickWindow, Theme, about, auth, avatar,
     branding, hotkey, library, log_window, menu, nodes, panels, quick_paste, settings,
     shell_menu, table, tray,
 };
-use slint::{CloseRequestResponse, ComponentHandle, PlatformError, winit_030::WinitWindowAccessor};
+use slint::{CloseRequestResponse, ComponentHandle, PlatformError};
 use std::cell::{Cell, RefCell};
 
 #[derive(Clone)]
@@ -19,13 +21,10 @@ struct Login {
 }
 
 thread_local! {
-    static HOST: RefCell<Option<Context>> = const { RefCell::new(None) };
     static LOGIN: RefCell<Option<Login>> = const { RefCell::new(None) };
     static RESIDENT: Cell<bool> = const { Cell::new(false) };
     static TRAY: RefCell<Option<tray::Tray>> = const { RefCell::new(None) };
     static DARK: Cell<bool> = const { Cell::new(false) };
-    static MAIN: RefCell<Option<slint::Weak<AppWindow>>> = const { RefCell::new(None) };
-    static QUICK: RefCell<Option<slint::Weak<QuickWindow>>> = const { RefCell::new(None) };
 }
 
 pub fn remember_login(ui: &AppWindow, menus: menu::Menu, id: u64, level: i64) {
@@ -66,52 +65,43 @@ pub fn hotkey_saved(saved: &str, active: &str, message: &str) {
 }
 
 pub fn main_window() -> Option<AppWindow> {
-    MAIN.with_borrow(|slot| slot.as_ref().and_then(|weak| weak.upgrade()))
+    MAIN.get()
 }
 
 pub(crate) fn quick_window() -> Option<QuickWindow> {
-    QUICK.with_borrow(|slot| slot.as_ref().and_then(|weak| weak.upgrade()))
+    QUICK.get()
 }
 
-fn present(window: &impl ComponentHandle) -> Result<(), PlatformError> {
-    window.show()?;
-    window.window().set_minimized(false);
-    let _ = window.window().with_winit_window(|w| w.focus_window());
-    Ok(())
-}
-
-fn create_main(ctx: Context) -> Result<(), PlatformError> {
-    let ui = AppWindow::new()?;
-    branding::install(&ui);
-    nodes::install(&ui, ctx.clone());
-    about::install(&ui, ctx.clone());
-    settings::install(&ui);
-    table::install(&ui);
-    auth::install(&ui, ctx.clone());
-    library::install(&ui, ctx.clone());
-    panels::install(&ui, ctx.clone());
-    crate::profile::install(&ui, ctx.clone());
-    hotkey::install_settings(&ui, ctx.clone());
-    menu::install(&ui, ctx.clone());
-    quick_paste::install(&ui);
-    shell_menu::install(&ui);
+pub(crate) fn bind_main(ui: &AppWindow) {
+    branding::install(ui);
+    nodes::install(ui);
+    about::install(ui);
+    settings::install(ui);
+    table::install(ui);
+    auth::install(ui);
+    library::install(ui);
+    panels::install(ui);
+    crate::profile::install(ui);
+    hotkey::install_settings(ui);
+    menu::install(ui);
+    quick_paste::install(ui);
+    shell_menu::install(ui);
     ui.on_show_logs(log_window::show);
     ui.on_show_quick(quick);
     ui.on_quit(quit);
-    crate::update::bind(&ui);
-    MAIN.set(Some(ui.as_weak()));
+    crate::update::bind(ui);
     if let Some(login) = LOGIN.with_borrow(Clone::clone) {
-        let user = ctx.username();
+        let user = app().username();
         ui.set_initials(user.chars().take(1).collect::<String>().to_uppercase().into());
         ui.set_username(user.into());
-        library::spaces::set_actor(&ui, login.id, login.level);
+        library::spaces::set_actor(ui, login.id, login.level);
         panels::set_actor(login.id, login.level);
         let keys = ui.global::<HotkeyBridge>();
         keys.set_saved(login.saved.into());
         keys.set_active(login.active.into());
         keys.set_busy(login.saving);
-        login.menus.show(&ui);
-        avatar::load(&ui, &ctx);
+        login.menus.show(ui);
+        avatar::load(ui);
     }
     let weak = ui.as_weak();
     ui.window().on_close_requested(move || {
@@ -132,28 +122,21 @@ fn create_main(ctx: Context) -> Result<(), PlatformError> {
             library::detach(&ui);
             panels::detach();
         }
-        MAIN.take();
+        MAIN.detach();
         if !RESIDENT.get() { quit(); }
         // 交还 Slint 的可见窗口引用。此后没有常驻强引用，再次唤起必须创建新实例。
         CloseRequestResponse::HideWindow
     });
-    let result = present(&ui);
-    panels::log("窗口", "创建主窗口", result.is_ok());
-    result
 }
 
 pub fn show_main() {
-    if let Some(ui) = main_window() {
-        let _ = present(&ui);
-    } else if let Some(ctx) = HOST.with_borrow(Clone::clone) {
-        if create_main(ctx).is_err() { panels::log("主窗口", "重新创建窗口", false); }
+    if MAIN.show(|_| {}).is_err() {
+        panels::log("主窗口", "显示窗口", false);
     }
 }
 
 pub fn close_auxiliary() {
-    if let Some(window) = QUICK.take().and_then(|w| w.upgrade()) {
-        let _ = window.hide();
-    }
+    QUICK.hide();
     log_window::close();
 }
 
@@ -172,18 +155,14 @@ fn quick() {
         notice("请先登录有快速分享权限的账号");
         return;
     }
-    if let Some(window) = quick_window() {
-        let _ = present(&window);
-        return;
-    }
-    let Ok(window) = QuickWindow::new() else {
-        panels::log("快传", "创建窗口", false);
-        return;
-    };
+    panels::log("窗口", "打开快传小窗", QUICK.show(|_| {}).is_ok());
+}
+
+pub(crate) fn bind_quick(window: &QuickWindow) {
     let dark = main_window().map_or_else(|| DARK.get(), |ui| ui.global::<Theme>().get_dark());
     window.global::<Theme>().set_dark(dark);
-    quick_paste::bind_float(&window);
-    library::quick_tasks::attach(&window);
+    quick_paste::bind_float(window);
+    library::quick_tasks::attach(window);
     let weak = window.as_weak();
     window.on_action(move |action| {
         let Some(window) = weak.upgrade() else { return };
@@ -199,12 +178,10 @@ fn quick() {
         }
     });
     window.window().on_close_requested(|| {
-        QUICK.take();
+        QUICK.detach();
         crate::diagnostics::record("INFO", "窗口", "关闭快传小窗");
         CloseRequestResponse::HideWindow
     });
-    QUICK.set(Some(window.as_weak()));
-    panels::log("窗口", "打开快传小窗", present(&window).is_ok());
 }
 
 pub(crate) fn quit() { let _ = slint::quit_event_loop(); }
@@ -225,9 +202,9 @@ pub(crate) fn notify_background(title: &str, body: &str, warning: bool) {
 
 const TRAY_UNAVAILABLE: &str = "托盘暂不可用，关闭主窗口将退出程序";
 
-pub fn run(ctx: Context, startup: &mut shell_menu::Startup) -> Result<(), PlatformError> {
-    HOST.set(Some(ctx.clone()));
-    create_main(ctx)?;
+pub fn run(startup: &mut shell_menu::Startup) -> Result<(), PlatformError> {
+    MAIN.show(|_| {})?;
+    panels::log("窗口", "创建主窗口", true);
     hotkey::install(quick);
     startup.listen(|paths| {
         if paths.is_empty() {

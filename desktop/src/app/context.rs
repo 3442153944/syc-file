@@ -1,5 +1,5 @@
 //! 登录会话的共享快照。登录和退出均递增代次，异步结果据此丢弃上一账号的数据。
-use std::sync::{Arc, RwLock};
+use std::sync::RwLock;
 use sys_core::client_core::api::client::ApiClient;
 
 #[derive(Default)]
@@ -10,10 +10,9 @@ struct State {
     api: Option<ApiClient>,
 }
 
-#[derive(Clone)]
 pub struct Context {
     pub handle: tokio::runtime::Handle,
-    state: Arc<RwLock<State>>,
+    state: RwLock<State>,
     device: String,
 }
 

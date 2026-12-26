@@ -1,8 +1,10 @@
 //! 更新任务属于当前登录会话，关闭主窗口不会取消正在下载的安装包。
 mod installer;
-use crate::{AppWindow, Context, UpdateWindow, diagnostics, library, panels, shell};
+use crate::lifecycle::app;
+use crate::windows::UPDATE;
+use crate::{AppWindow, UpdateWindow, diagnostics, library, panels, shell};
 use serde_json::Value;
-use slint::{CloseRequestResponse, ComponentHandle, winit_030::WinitWindowAccessor};
+use slint::{CloseRequestResponse, ComponentHandle};
 use std::{cell::RefCell, sync::Arc, time::{Duration, Instant}};
 use sys_core::client_core::update::{self as core, Package, Release};
 
@@ -10,7 +12,7 @@ pub const VERSION: &str = env!("FILESYNC_DESKTOP_VERSION");
 
 #[derive(Default)]
 struct State {
-    ctx: Option<Context>,
+    logged_in: bool,
     revision: u64,
     job: Option<tokio::task::AbortHandle>,
     release: Option<Release>,
@@ -23,7 +25,6 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
-    static WINDOW: RefCell<Option<slint::Weak<UpdateWindow>>> = const { RefCell::new(None) };
 }
 
 pub fn blocked() -> bool {
@@ -39,9 +40,9 @@ pub fn bind(ui: &AppWindow) {
     ui.on_show_update(show);
 }
 
-pub fn login(ctx: Context) {
+pub fn login() {
     logout();
-    STATE.with_borrow_mut(|s| s.ctx = Some(ctx));
+    STATE.with_borrow_mut(|s| s.logged_in = true);
     check(false);
 }
 
@@ -50,7 +51,7 @@ pub fn logout() {
         if let Some(job) = s.job.take() { job.abort(); }
         *s = State { revision: s.revision.wrapping_add(1), ..Default::default() };
     });
-    if let Some(w) = WINDOW.take().and_then(|w| w.upgrade()) { let _ = w.hide(); }
+    UPDATE.hide();
     if let Some(ui) = shell::main_window() { ui.set_update_required(false); }
 }
 
@@ -67,13 +68,9 @@ pub fn on_release(event: &Value) {
     check(false);
 }
 
-fn window() -> Option<UpdateWindow> {
-    WINDOW.with_borrow(|slot| slot.as_ref().and_then(|w| w.upgrade()))
-}
-
 fn refresh() {
     if let Some(ui) = shell::main_window() { ui.set_update_required(blocked()); }
-    let Some(w) = window() else { return };
+    let Some(w) = UPDATE.get() else { return };
     STATE.with_borrow(|s| {
         let release = s.release.as_ref();
         w.set_version(VERSION.into());
@@ -91,42 +88,32 @@ fn refresh() {
 }
 
 pub fn show() {
-    let w = match window() {
-        Some(w) => w,
-        None => {
-            let Ok(w) = UpdateWindow::new() else {
-                shell::notice("无法打开更新窗口");
-                return;
-            };
-            WINDOW.set(Some(w.as_weak()));
-            w.on_action(|action| match action.as_str() {
-                "check" => check(true),
-                "download" => download(),
-                "install" => install(),
-                "cancel" => cancel(),
-                "quit" => shell::quit(),
-                "tasks" => {
-                    shell::show_main();
-                    if let Some(ui) = shell::main_window() { ui.invoke_navigate("TransferList".into()); }
-                }
-                "later" if !blocked() => {
-                    if let Some(w) = WINDOW.take().and_then(|w| w.upgrade()) { let _ = w.hide(); }
-                }
-                _ => {}
-            });
-            w.window().on_close_requested(|| {
-                if blocked() { return CloseRequestResponse::KeepWindowShown; }
-                WINDOW.take();
-                CloseRequestResponse::HideWindow
-            });
-            w
-        }
-    };
-    refresh();
-    if w.show().is_ok() {
-        w.window().set_minimized(false);
-        let _ = w.window().with_winit_window(|native| native.focus_window());
+    if UPDATE.show(|_| refresh()).is_err() {
+        shell::notice("无法打开更新窗口");
     }
+}
+
+pub(crate) fn bind_window(w: &UpdateWindow) {
+    w.on_action(|action| match action.as_str() {
+        "check" => check(true),
+        "download" => download(),
+        "install" => install(),
+        "cancel" => cancel(),
+        "quit" => shell::quit(),
+        "tasks" => {
+            shell::show_main();
+            if let Some(ui) = shell::main_window() { ui.invoke_navigate("TransferList".into()); }
+        }
+        "later" if !blocked() => {
+            UPDATE.hide();
+        }
+        _ => {}
+    });
+    w.window().on_close_requested(|| {
+        if blocked() { return CloseRequestResponse::KeepWindowShown; }
+        UPDATE.detach();
+        CloseRequestResponse::HideWindow
+    });
 }
 
 pub fn manual() {
@@ -155,16 +142,16 @@ fn check(manual: bool) {
             if !manual { s.pending_check = true; }
             return None;
         }
-        let ctx = s.ctx.clone()?;
+        if !s.logged_in { return None; }
         s.revision = s.revision.wrapping_add(1);
         s.stage = "checking";
         s.message = "正在检查更新…".into();
-        Some((ctx, s.revision))
+        Some(s.revision)
     });
-    let Some((ctx, revision)) = request else { return };
+    let Some(revision) = request else { return };
     refresh();
-    let Ok(client) = ctx.client() else { return finish(revision, Err("请先登录".into())) };
-    let task = ctx.handle.spawn(async move {
+    let Ok(client) = app().client() else { return finish(revision, Err("请先登录".into())) };
+    let task = app().handle.spawn(async move {
         let result = core::check(&client, VERSION).await;
         let _ = slint::invoke_from_event_loop(move || {
             if !STATE.with_borrow(|s| s.revision == revision) { return; }
@@ -200,18 +187,19 @@ fn cancel() {
 }
 
 fn download() {
-    let Some((ctx, release, revision)) = STATE.with_borrow_mut(|s| {
+    let Some((release, revision)) = STATE.with_borrow_mut(|s| {
         if s.job.is_some() { return None; }
-        let request = (s.ctx.clone()?, s.release.clone()?, s.revision.wrapping_add(1));
-        s.revision = request.2;
+        if !s.logged_in { return None; }
+        let release = s.release.clone()?;
+        s.revision = s.revision.wrapping_add(1);
         s.stage = "downloading";
         s.received = 0;
         s.message = "正在下载安装包…".into();
-        Some(request)
+        Some((release, s.revision))
     }) else { return };
     refresh();
-    let Ok(api) = ctx.client() else { return finish(revision, Err("登录已失效".into())) };
-    let task = ctx.handle.spawn(async move {
+    let Ok(api) = app().client() else { return finish(revision, Err("登录已失效".into())) };
+    let task = app().handle.spawn(async move {
         let last = std::sync::Mutex::new(Instant::now());
         let result = core::download(&api, &release, move |received, total| {
             let mut last = last.lock().unwrap();
@@ -245,20 +233,21 @@ fn download() {
 }
 
 fn install() {
-    let Some((ctx, package, revision)) = STATE.with_borrow_mut(|s| {
+    let Some((package, revision)) = STATE.with_borrow_mut(|s| {
         if s.job.is_some() { return None; }
-        let request = (s.ctx.clone()?, s.package.clone()?, s.revision.wrapping_add(1));
-        s.revision = request.2;
+        if !s.logged_in { return None; }
+        let package = s.package.clone()?;
+        s.revision = s.revision.wrapping_add(1);
         s.stage = "installing";
         s.message = "正在校验安装包，请完成系统授权…".into();
-        Some(request)
+        Some((package, s.revision))
     }) else { return };
     if library::incoming::busy() || panels::release_pending() {
         return finish(revision, Err("请先完成或取消传输和版本发布任务，再安装更新".into()));
     }
     refresh();
-    let Ok(api) = ctx.client() else { return finish(revision, Err("登录已失效".into())) };
-    let task = ctx.handle.spawn(async move {
+    let Ok(api) = app().client() else { return finish(revision, Err("登录已失效".into())) };
+    let task = app().handle.spawn(async move {
         let latest = core::check(&api, VERSION).await;
         let result = match latest {
             Ok(Some(release)) if package.matches(&release) => {

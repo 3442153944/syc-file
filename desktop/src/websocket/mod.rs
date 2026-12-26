@@ -1,5 +1,6 @@
 //! 一个登录会话只维护一条桌面 WS。关闭窗口不销毁连接，节点变更在下次握手时生效。
-use crate::{Context, dashboard, diagnostics, shell};
+use crate::lifecycle::app;
+use crate::{dashboard, diagnostics, shell};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{cell::RefCell, sync::{Arc, Mutex}, time::Duration};
@@ -36,11 +37,11 @@ thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
 }
 
-pub fn start(ctx: Context) {
+pub fn start() {
     stop();
     let (monitor, rx) = watch::channel(Subscription::default());
     let health = Arc::<Mutex<Health>>::default();
-    let task = ctx.handle.clone().spawn(run(ctx, rx, health.clone()));
+    let task = app().handle.spawn(run(rx, health.clone()));
     SESSION.set(Some(Session { task, monitor, health }));
 }
 
@@ -81,8 +82,8 @@ pub fn monitor_live() -> bool {
     }))
 }
 
-async fn run(ctx: Context, mut rx: watch::Receiver<Subscription>, health: Arc<Mutex<Health>>) {
-    let generation = ctx.generation();
+async fn run(mut rx: watch::Receiver<Subscription>, health: Arc<Mutex<Health>>) {
+    let generation = app().generation();
     let info = json!({
         "deviceType": "desktop",
         "deviceName": "FileSync Desktop",
@@ -90,13 +91,13 @@ async fn run(ctx: Context, mut rx: watch::Receiver<Subscription>, health: Arc<Mu
         "appVersion": crate::update::VERSION,
     });
     let mut delay = 1_u64;
-    while ctx.generation() == generation {
-        let Ok(api) = ctx.client() else { break };
-        if ctx.generation() != generation { break; }
+    while app().generation() == generation {
+        let Ok(api) = app().client() else { break };
+        if app().generation() != generation { break; }
         if debug::ws_enabled() { debug::ws(format!("开始连接 {}/v1/ws/connect", api.server_url())); }
         let reason = match time::timeout(IO_TIMEOUT, api.connect_desktop_ws(&info)).await {
             Ok(Ok(mut socket)) => {
-                if ctx.generation() != generation { break; }
+                if app().generation() != generation { break; }
                 let epoch = {
                     let mut h = health.lock().unwrap();
                     h.epoch = h.epoch.wrapping_add(1);
@@ -122,7 +123,7 @@ async fn run(ctx: Context, mut rx: watch::Receiver<Subscription>, health: Arc<Mu
             }
             Err(_) => "握手超时",
         };
-        if ctx.generation() != generation || rx.has_changed().is_err() { break; }
+        if app().generation() != generation || rx.has_changed().is_err() { break; }
         diagnostics::record("WARN", "WS", format!("{reason}，{delay} 秒后重连"));
         if debug::ws_enabled() { debug::ws(format!("{reason}，{delay} 秒后重连")); }
         time::sleep(Duration::from_secs(delay)).await;

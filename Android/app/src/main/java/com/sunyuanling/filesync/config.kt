@@ -76,7 +76,7 @@ object AppConfig {
 
     /**
      * 强制保活（默认关）。
-     * 开启后：启动前台保活服务（SyncKeepAliveService，dataSync 类型常驻通知），
+     * 开启后：启动前台保活服务（SyncKeepAliveService，specialUse 类型常驻通知），
      * 持有 WebSocket 连接并在断线后持续重连，app 退到后台也保持在线可接收同步任务。
      * 已授权时由独立 Rust 服务运行任务，Android 负责通知和网络策略。
      */

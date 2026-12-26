@@ -1,5 +1,6 @@
 //! 发布安装包时先以当前会话复核管理员权限，再上传；用户确认后才写入发布记录。
-use crate::{AppWindow, Context, PanelsBridge, ReleaseBridge, library::host, nodes};
+use crate::lifecycle::app;
+use crate::{AppWindow, PanelsBridge, ReleaseBridge, library::host, nodes};
 use serde_json::{Value, json};
 use slint::ComponentHandle;
 use std::{
@@ -131,18 +132,18 @@ async fn admin(api: &ApiClient, platform: &str) -> Result<(), String> {
 }
 
 async fn upload_package(
-    ctx: Context, generation: u64, package: Package, destination: String, progress: upload::ProgressFn,
+    generation: u64, package: Package, destination: String, progress: upload::ProgressFn,
 ) -> Result<UploadCompleteData, String> {
-    let api = ctx.transfer_client(generation)?;
+    let api = app().transfer_client(generation)?;
     admin(&api, &package.platform).await?;
     let selected = package.clone();
     let expected = tokio::task::spawn_blocking(move || file_hash(&selected.path))
         .await.map_err(|_| "文件校验任务中断")??;
-    if ctx.generation() != generation { return Err("登录已变化".into()); }
+    if app().generation() != generation { return Err("登录已变化".into()); }
     let settings = host::settings(api.server_url(), nodes::relays(api.server_url()), Default::default());
     let host = host::DesktopHost { client: api, planner: Default::default() };
     let client = upload::Client::new(Arc::new(host));
-    let options = upload::UploadOptions::new(ctx.device_id()).with_timestamp_on_conflict();
+    let options = upload::UploadOptions::new(app().device_id()).with_timestamp_on_conflict();
     let receipt = upload::upload(&client, &package.path, &destination, &options, progress, &settings)
         .await.map_err(|_| "上传失败，请检查存放目录、权限及网络")?;
     if receipt.file_size <= 0 || receipt.storage_path.is_empty() || receipt.file_hash.is_empty() {
@@ -190,7 +191,7 @@ enum Outcome {
     Published,
 }
 
-fn finish(ui: &AppWindow, ctx: &Context, result: Result<Outcome, String>) {
+fn finish(ui: &AppWindow, result: Result<Outcome, String>) {
     let r = ui.global::<ReleaseBridge>();
     r.set_busy(false);
     DRAFT.with_borrow_mut(|s| s.job = None);
@@ -223,12 +224,12 @@ fn finish(ui: &AppWindow, ctx: &Context, result: Result<Outcome, String>) {
             leave(ui);
             r.set_status("发布成功，已刷新版本列表".into());
             ui.global::<PanelsBridge>().set_keyword("".into());
-            super::run(ui, ctx, "刷新");
+            super::run(ui, "刷新");
         }
     }
 }
 
-fn action(ui: &AppWindow, ctx: &Context, cmd: &str) -> Result<(), String> {
+fn action(ui: &AppWindow, cmd: &str) -> Result<(), String> {
     let r = ui.global::<ReleaseBridge>();
     let b = ui.global::<PanelsBridge>();
     if r.get_busy() || b.get_current() != "AppUpdateManage" { return Ok(()); }
@@ -252,7 +253,7 @@ fn action(ui: &AppWindow, ctx: &Context, cmd: &str) -> Result<(), String> {
     }
     if !r.get_editing() { return Ok(()); }
     let platform = b.get_platform().to_string();
-    let generation = ctx.generation();
+    let generation = app().generation();
     let destination = r.get_destination().trim().to_owned();
     let mut package = DRAFT.with_borrow(|s| s.package.clone());
     let mut body = None;
@@ -300,26 +301,25 @@ fn action(ui: &AppWindow, ctx: &Context, cmd: &str) -> Result<(), String> {
     r.set_status(match cmd {
         "upload" => "校验安装包并上传…", "publish" => "正在发布…", _ => "正在选择文件…",
     }.into());
-    let session = ctx.clone();
     let upload = cmd == "upload";
-    let task = ctx.handle.spawn(async move {
+    let task = app().handle.spawn(async move {
         let result: Result<Outcome, String> = async {
             if let Some(value) = body {
-                let api = session.transfer_client(generation)?;
+                let api = app().transfer_client(generation)?;
                 let response = api.post::<Value, _>(routes::UPDATE_PUBLISH, &value).await
                     .map_err(|_| "发布响应异常，请先刷新核对版本列表")?;
                 if !response.is_ok() { return Err(response.message); }
                 Ok(Outcome::Published)
             } else if upload {
-                upload_package(session.clone(), generation, package.ok_or("安装包失效")?, destination, progress)
+                upload_package(generation, package.ok_or("安装包失效")?, destination, progress)
                     .await.map(Outcome::Uploaded)
             } else {
                 pick(&platform).await.map(Outcome::Selection)
             }
         }.await;
         let _ = weak.upgrade_in_event_loop(move |ui| {
-            if session.generation() == generation && DRAFT.with_borrow(|s| s.epoch == epoch) {
-                finish(&ui, &session, result);
+            if app().generation() == generation && DRAFT.with_borrow(|s| s.epoch == epoch) {
+                finish(&ui, result);
             }
         });
     });
@@ -327,14 +327,14 @@ fn action(ui: &AppWindow, ctx: &Context, cmd: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn install(ui: &AppWindow, ctx: Context) {
+pub fn install(ui: &AppWindow) {
     ui.global::<ReleaseBridge>().on_version_code(|version| {
         release_code(&version).map(|n| n.to_string()).unwrap_or_default().into()
     });
     let weak = ui.as_weak();
     ui.global::<ReleaseBridge>().on_action(move |cmd| {
         let Some(ui) = weak.upgrade() else { return };
-        if let Err(error) = action(&ui, &ctx, cmd.as_str()) {
+        if let Err(error) = action(&ui, cmd.as_str()) {
             ui.global::<ReleaseBridge>().set_status(error.into());
         }
     });

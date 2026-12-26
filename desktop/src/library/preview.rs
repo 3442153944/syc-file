@@ -1,8 +1,9 @@
 //! 同页预览。打开、切换、关闭都会推进代次，旧请求不能覆盖新内容。
 mod content;
 
-use super::{ApiClient, Item, Shared, media, transfer};
-use crate::{AppWindow, Context, LibraryBridge, PreviewBridge};
+use crate::lifecycle::app;
+use super::{ApiClient, Item, incoming, media, transfer};
+use crate::{AppWindow, LibraryBridge, PreviewBridge};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::RefCell;
 use tokio::task::AbortHandle;
@@ -59,21 +60,19 @@ enum Output {
 
 fn run(
     ui: &AppWindow,
-    ctx: &Context,
     work: impl std::future::Future<Output = Result<Output, String>> + Send + 'static,
 ) {
     let b = ui.global::<PreviewBridge>();
     b.set_loading(true);
     b.set_error("".into());
     let revision = b.get_revision();
-    let generation = ctx.generation();
-    let session = ctx.clone();
+    let generation = app().generation();
     let weak = ui.as_weak();
-    let job = ctx.handle.spawn(async move {
+    let job = app().handle.spawn(async move {
         let result = work.await;
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let b = ui.global::<PreviewBridge>();
-            if !b.get_showing() || b.get_revision() != revision || session.generation() != generation {
+            if !b.get_showing() || b.get_revision() != revision || app().generation() != generation {
                 return;
             }
             b.set_loading(false);
@@ -104,11 +103,12 @@ fn run(
     });
 }
 
-pub(super) fn open(ui: &AppWindow, ctx: &Context, state: &Shared, index: usize) -> Result<(), String> {
-    let client = ctx.client()?;
+pub(super) fn open(ui: &AppWindow, index: usize) -> Result<(), String> {
+    let state = incoming::shared();
+    let client = app().client()?;
     let current = {
         let s = state.lock().unwrap();
-        if s.generation != ctx.generation() || s.q.mode != "files" {
+        if s.generation != app().generation() || s.q.mode != "files" {
             return Err("文件列表已切换，请重新选择".into());
         }
         let items = &s.grid.items;
@@ -134,9 +134,9 @@ pub(super) fn open(ui: &AppWindow, ctx: &Context, state: &Shared, index: usize) 
     ui.global::<LibraryBridge>().set_selected(index as i32);
     b.set_showing(true);
     match kind {
-        "image" => run(ui, ctx, async move { content::picture(&client, &item, false).await.map(Output::Picture) }),
-        "text" => run(ui, ctx, async move { content::text(&client, &item).await.map(Output::Text) }),
-        "audio" | "video" => run(ui, ctx, async move {
+        "image" => run(ui, async move { content::picture(&client, &item, false).await.map(Output::Picture) }),
+        "text" => run(ui, async move { content::text(&client, &item).await.map(Output::Text) }),
+        "audio" | "video" => run(ui, async move {
             Ok(Output::Cover(content::picture(&client, &item, true).await.ok()))
         }),
         _ => {}
@@ -144,7 +144,7 @@ pub(super) fn open(ui: &AppWindow, ctx: &Context, state: &Shared, index: usize) 
     Ok(())
 }
 
-pub(super) fn install(ui: &AppWindow, ctx: Context, state: Shared) {
+pub(super) fn install(ui: &AppWindow) {
     let weak = ui.as_weak();
     ui.global::<PreviewBridge>().on_action(move |action| {
         let Some(ui) = weak.upgrade() else { return };
@@ -160,10 +160,10 @@ pub(super) fn install(ui: &AppWindow, ctx: Context, state: Shared) {
         match action.as_str() {
             "prev" | "next" => {
                 let Some(i) = (if action == "prev" { prev } else { next }) else { return };
-                if let Err(e) = open(&ui, &ctx, &state, i) { b.set_error(e.into()); }
+                if let Err(e) = open(&ui, i) { b.set_error(e.into()); }
             }
             "download" => {
-                if let Err(e) = transfer::start(&ui, &ctx, &state, "download", item, None) {
+                if let Err(e) = transfer::start("download", item, None) {
                     b.set_error(e.into());
                 } else {
                     close(&ui);
@@ -171,14 +171,14 @@ pub(super) fn install(ui: &AppWindow, ctx: Context, state: Shared) {
             }
             "rotate" if !b.get_loading() && b.get_kind() == "image" => {
                 let Some(buffer) = b.get_picture().to_rgba8() else { return };
-                run(&ui, &ctx, async move {
+                run(&ui, async move {
                     tokio::task::spawn_blocking(move || Output::Picture(content::rotate(buffer)))
                         .await.map_err(|_| "图片旋转失败".into())
                 });
             }
             "play" if !b.get_loading() && matches!(b.get_kind().as_str(), "audio" | "video") => {
-                let Ok(client) = ctx.client() else { return };
-                run(&ui, &ctx, async move { media::play(client, item).await.map(Output::Playing) });
+                let Ok(client) = app().client() else { return };
+                run(&ui, async move { media::play(client, item).await.map(Output::Playing) });
             }
             _ => {}
         }

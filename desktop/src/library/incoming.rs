@@ -1,15 +1,16 @@
 //! 主窗口、快传小窗和资源管理器共用进程内队列。仅未登录时暂存待上传路径。
+use crate::lifecycle::app;
 use super::{Shared, transfer};
-use crate::{AppWindow, Context, shell};
+use crate::shell;
 use std::{cell::RefCell, path::PathBuf};
 
 thread_local! {
     static WAITING: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
-    static QUEUE: RefCell<Option<(Context, Shared)>> = const { RefCell::new(None) };
+    static QUEUE: Shared = Shared::default();
 }
 
-pub(super) fn shared(ctx: Context) -> Shared {
-    QUEUE.with_borrow_mut(|slot| slot.get_or_insert_with(|| (ctx, Shared::default())).1.clone())
+pub(super) fn shared() -> Shared {
+    QUEUE.with(Clone::clone)
 }
 
 pub fn clear() {
@@ -17,15 +18,15 @@ pub fn clear() {
 }
 
 pub(crate) fn busy() -> bool {
-    QUEUE.with_borrow(|slot| slot.as_ref().is_some_and(|(_, state)| {
+    QUEUE.with(|state| {
         let state = state.lock().unwrap();
         // 包括暂停中、已调起文件选择器但尚未创建任务行的传输。
         state.tasks.iter().any(|task| !task.is_finished())
             || state.jobs.iter().any(|row| matches!(row[3].as_str(), "进行中" | "已暂停" | "正在取消"))
-    }))
+    })
 }
 
-pub fn after_login(_: &AppWindow) {
+pub fn after_login() {
     stage(WAITING.with_borrow_mut(std::mem::take));
 }
 
@@ -58,8 +59,8 @@ fn submit(files: Option<Vec<PathBuf>>) {
         shell::notice("当前账号没有快速分享权限");
         return;
     }
-    let Some((ctx, state)) = QUEUE.with_borrow(Clone::clone) else { return };
-    let generation = ctx.generation();
+    let state = shared();
+    let generation = app().generation();
     {
         let mut s = state.lock().unwrap();
         if s.generation != generation {
@@ -67,7 +68,7 @@ fn submit(files: Option<Vec<PathBuf>>) {
             s.generation = generation;
         }
     }
-    match transfer::quick(&ctx, &state, files) {
+    match transfer::start("quick", Default::default(), files) {
         Ok(()) => {}
         Err(e) => shell::notice(&e),
     }

@@ -1,5 +1,5 @@
 //! 关于页只展示本机版本，所有更新入口共用进程级更新任务。
-use crate::{AboutBridge, AppWindow, Context, update};
+use crate::{AboutBridge, AppWindow, update};
 use slint::ComponentHandle;
 use std::env::consts::{ARCH, OS};
 
@@ -23,7 +23,7 @@ fn open_filing() -> bool {
     }
 }
 
-pub fn install(ui: &AppWindow, _: Context) {
+pub fn install(ui: &AppWindow) {
     let panel = ui.global::<AboutBridge>();
     panel.set_version(update::VERSION.into());
     panel.set_platform(format!("桌面客户端  ·  {OS}  ·  {ARCH}").into());

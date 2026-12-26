@@ -1,6 +1,7 @@
 //! 仅加载当前目录这一页的服务端缩略图，原始文件和下载队列不参与表格绘制。
+use crate::lifecycle::app;
 use super::{Item, Shared, State, file_icon};
-use crate::{AppWindow, Context, LibraryBridge, table};
+use crate::{AppWindow, LibraryBridge, table};
 use image::imageops::FilterType;
 use slint::{ComponentHandle, SharedString};
 use std::{sync::Arc, time::Duration};
@@ -34,7 +35,6 @@ async fn fetch(http: reqwest::Client, index: usize, url: String) -> Option<Tile>
 
 pub(super) fn start(
     ui: &AppWindow,
-    ctx: &Context,
     state: &Shared,
     snapshot: &State,
 ) -> Option<AbortHandle> {
@@ -46,10 +46,9 @@ pub(super) fn start(
     if requests.is_empty() { return None; }
     let kinds: Vec<_> = items.iter().map(|item| file_icon::kind(&item.name, item.dir)).collect();
     let (serial, generation) = (snapshot.serial, snapshot.generation);
-    let session = ctx.clone();
     let weak = ui.as_weak();
     let state = Arc::downgrade(state);
-    let task = ctx.handle.spawn(async move {
+    let task = app().handle.spawn(async move {
         let Ok(http) = reqwest::Client::builder()
             .http1_only()
             .redirect(reqwest::redirect::Policy::none())
@@ -63,8 +62,8 @@ pub(super) fn start(
             // 最多同时处理四个文件。切换目录时取消父任务，JoinSet 一并释放。
             while jobs.len() < 4 {
                 let Some((index, item)) = pending.next() else { break };
-                let Ok(client) = session.client() else { return };
-                if session.generation() != generation { return; }
+                let Ok(client) = app().client() else { return };
+                if app().generation() != generation { return; }
                 let url = build_thumbnail_url(&client, &item.path, &item.name, 256, item.size);
                 jobs.spawn(fetch(http.clone(), index, url));
             }
@@ -78,9 +77,8 @@ pub(super) fn start(
             let images = tiles.clone();
             let kinds = kinds.clone();
             let state = state.clone();
-            let current = session.clone();
             let _ = weak.upgrade_in_event_loop(move |ui| {
-                if !ui.get_library() || current.generation() != generation { return; }
+                if !ui.get_library() || app().generation() != generation { return; }
                 let Some(state) = state.upgrade() else { return };
                 let s = state.lock().unwrap();
                 if s.serial != serial || s.q.mode != "files" || s.generation != generation { return; }

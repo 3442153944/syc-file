@@ -87,7 +87,7 @@ class QuickShareService : Service() {
             .setContentTitle("FileSync 快传").setContentText("点击查看队列与分享历史")
             .setContentIntent(pending).setOngoing(true).addAction(Notification.Action.Builder(null, "关闭快传窗口", stop).build()).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(9031, notification,
-            if (show || window != null) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(9031, notification)
         if (show && window == null) show()
         intent?.clipData?.let { clip ->

@@ -540,6 +540,69 @@ mod tests {
 
     #[test]
     #[ignore = "需要可用的原生图形适配器"]
+    fn pixel_frame_memory_and_scroll() {
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let mut input = sample();
+        input.width = 1920;
+        input.height = 1080;
+        input.widths = vec![192; 10];
+        // 交错顺序减小首次加载驱动和频率变化的影响。首帧包含设备与字体初始化。
+        for baseline in [true, false, false, true, false, true] {
+            let cold = Instant::now();
+            let instance = wgpu::Instance::default();
+            let (adapter, device, queue) = if baseline {
+                let adapter = rt.block_on(instance.request_adapter(&Default::default())).unwrap();
+                let (device, queue) = rt.block_on(adapter.request_device(&Default::default())).unwrap();
+                (adapter, device, queue)
+            } else {
+                rt.block_on(request_table_device(&instance, None)).unwrap()
+            };
+            let mut table = PixelTable {
+                device, queue, fonts: FontLibrary::new(), target: None,
+                images: None, layout: None, start: Instant::now(),
+            };
+            let mut pixels = vec![0; table.byte_len(&input).unwrap()];
+            input.y = 0;
+            let submit = |table: &mut PixelTable, input: &PixelInput| {
+                table.submit_tagged(
+                    input, |r, c| format!("文件 {r}:{c}"), |_, _, _| None,
+                ).unwrap()
+            };
+            submit(&mut table, &input).finish(&mut pixels).unwrap();
+            let first_ms = cold.elapsed().as_millis();
+            // 与桌面端一致，最多两帧在途。按完整回读间隔统计吞吐，不含 Slint 合成。
+            let mut previous: Option<PixelReadback> = None;
+            let mut intervals = Vec::with_capacity(200);
+            let mut last = Instant::now();
+            for frame in 1..=220 {
+                input.y = frame * 42;
+                let next = submit(&mut table, &input);
+                if let Some(old) = previous.replace(next) {
+                    old.finish(&mut pixels).unwrap();
+                }
+                let now = Instant::now();
+                if frame > 20 {
+                    intervals.push((now - last).as_micros());
+                }
+                last = now;
+            }
+            previous.unwrap().finish(&mut pixels).unwrap();
+            intervals.sort_unstable();
+            let fps = 200_000_000. / intervals.iter().sum::<u128>() as f64;
+            eprintln!("baseline={baseline} cold={first_ms}ms p50={}us p95={}us fps={fps:.1}",
+                intervals[99], intervals[189]);
+            let info = adapter.get_info();
+            if let Some(report) = table.device.generate_allocator_report() {
+                eprintln!("{} {:?} baseline={baseline} allocated={} reserved={}",
+                    info.name, info.backend, report.total_allocated_bytes, report.total_reserved_bytes);
+            } else {
+                eprintln!("{} {:?} 不支持分配统计", info.name, info.backend);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "需要可用的原生图形适配器"]
     fn pixel_frame_reuses_target_and_strips_row_padding() {
         let mut table = tokio::runtime::Builder::new_current_thread()
             .build()

@@ -65,6 +65,11 @@ func (e *Engine) CompleteTask(taskID uint64, hash string) {
 	}
 	if hash != "" {
 		updates["file_hash"] = hash
+		if task.TaskType == model.TaskTypeDownload && task.FileID > 0 {
+			e.db.Model(&model.File{}).
+				Where("id = ? AND (file_hash IS NULL OR file_hash = '')", task.FileID).
+				Update("file_hash", hash)
+		}
 	}
 	e.db.Model(&task).Updates(updates)
 	e.store.DecPending(ctx, task.UserID)

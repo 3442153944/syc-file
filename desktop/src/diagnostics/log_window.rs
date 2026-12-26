@@ -1,6 +1,7 @@
 //! 窗口仅保存过滤后的可见模型，原始环形日志由 diagnostics 统一管理。
+use crate::windows::LOG;
 use crate::{LogEntry, LogWindow, diagnostics};
-use slint::{ComponentHandle, Model, ModelNotify, SharedString, VecModel, winit_030::WinitWindowAccessor};
+use slint::{ComponentHandle, Model, ModelNotify, SharedString, VecModel};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, time::Duration};
 
 thread_local! {
@@ -31,7 +32,6 @@ impl Model for LogRows {
 }
 
 struct View {
-    window: slint::Weak<LogWindow>,
     lines: Rc<LogRows>,
     sources: Rc<VecModel<SharedString>>,
     last: Option<u64>,
@@ -104,15 +104,11 @@ impl View {
     }
 }
 
-fn current() -> Option<LogWindow> {
-    VIEW.with_borrow(|slot| slot.as_ref()?.window.upgrade())
-}
-
 fn populate(reset: bool) {
     VIEW.with_borrow_mut(|slot| {
         if let Some(view) = slot {
             view.queued = false;
-            if let Some(window) = view.window.upgrade() {
+            if let Some(window) = LOG.get() {
                 view.update(&window, reset);
             }
         }
@@ -132,53 +128,44 @@ pub fn refresh() {
 
 pub fn show() {
     diagnostics::record("INFO", "日志", "打开日志窗口，加载最近记录");
-    let window = match current() {
-        Some(window) => window,
-        None => {
-            let Ok(window) = LogWindow::new() else { return };
-            let lines = Rc::new(LogRows::default());
-            let sources = Rc::new(VecModel::from(vec![SharedString::from("全部来源")]));
-            window.set_entries(lines.clone().into());
-            window.set_sources(sources.clone().into());
-            window.on_set_debug(diagnostics::set_debug);
-            window.on_filter(|| populate(true));
-            window.on_clear_logs(|| {
-                diagnostics::clear();
-                populate(true);
-            });
-            let weak = window.as_weak();
-            let copy = lines.clone();
-            window.on_copy_line(move |index| {
-                let Some(line) = copy.row_data(index as usize) else { return };
-                let text = format!("{} [{}] {} {}", line.stamp, line.severity, line.origin, line.message);
-                let ok = arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).is_ok();
-                if let Some(window) = weak.upgrade() {
-                    window.set_copy_status(if ok { "已复制" } else { "复制失败" }.into());
-                }
-            });
-            // 可见窗口由 Slint 持有，关闭时释放筛选状态和行模型。
-            window.window().on_close_requested(|| {
-                VIEW.take();
-                slint::CloseRequestResponse::HideWindow
-            });
-            VIEW.set(Some(View {
-                window: window.as_weak(),
-                lines, sources, last: None, queued: false,
-            }));
-            window
-        }
-    };
-    populate(false);
-    if window.show().is_err() {
+    if LOG.show(|_| populate(false)).is_err() {
         VIEW.take();
-        return;
     }
-    window.window().set_minimized(false);
-    let _ = window.window().with_winit_window(|native| native.focus_window());
+}
+
+pub(crate) fn bind(window: &LogWindow) {
+    let lines = Rc::new(LogRows::default());
+    let sources = Rc::new(VecModel::from(vec![SharedString::from("全部来源")]));
+    window.set_entries(lines.clone().into());
+    window.set_sources(sources.clone().into());
+    window.on_set_debug(diagnostics::set_debug);
+    window.on_filter(|| populate(true));
+    window.on_clear_logs(|| {
+        diagnostics::clear();
+        populate(true);
+    });
+    let weak = window.as_weak();
+    let copy = lines.clone();
+    window.on_copy_line(move |index| {
+        let Some(line) = copy.row_data(index as usize) else { return };
+        let text = format!("{} [{}] {} {}", line.stamp, line.severity, line.origin, line.message);
+        let ok = arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).is_ok();
+        if let Some(window) = weak.upgrade() {
+            window.set_copy_status(if ok { "已复制" } else { "复制失败" }.into());
+        }
+    });
+    // 可见窗口由 Slint 持有，关闭时释放筛选状态和行模型。
+    window.window().on_close_requested(|| {
+        LOG.detach();
+        VIEW.take();
+        slint::CloseRequestResponse::HideWindow
+    });
+    VIEW.set(Some(View {
+        lines, sources, last: None, queued: false,
+    }));
 }
 
 pub fn close() {
-    if let Some(window) = VIEW.take().and_then(|view| view.window.upgrade()) {
-        let _ = window.hide();
-    }
+    VIEW.take();
+    LOG.hide();
 }

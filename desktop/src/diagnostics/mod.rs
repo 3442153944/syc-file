@@ -1,4 +1,5 @@
 //! 常规摘要和明文调试日志分开写盘。详细记录只在用户打开 DEBUG 期间采集。
+pub(crate) mod log_window;
 pub mod storage;
 use std::collections::VecDeque;
 use std::sync::{Mutex, atomic::{AtomicBool, Ordering}};

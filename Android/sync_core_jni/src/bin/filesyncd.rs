@@ -34,6 +34,21 @@ fn main() -> std::io::Result<()> {
         String::new()
     };
     assert!(uid % 100000 >= 10000 && uid % 100000 < 20000);
+    if !package.is_empty() {
+        // Android 15+ 的 FGS_INTRODUCE_TIME_LIMITS 可针对单个包关闭，消除 dataSync 的 6 小时配额。
+        let _ = Command::new("/system/bin/am")
+            .args([
+                "compat",
+                "disable",
+                "--no-kill",
+                "FGS_INTRODUCE_TIME_LIMITS",
+                &package,
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
     let mut notify_fd: libc::c_int = -1;
     if !package.is_empty() {
         let mut fds = [0 as libc::c_int; 2];
@@ -174,12 +189,25 @@ fn main() -> std::io::Result<()> {
             .map(|bytes| bytes.windows(12).any(|part| part == b":client_core"))
             .unwrap_or(false)
     };
+    let heartbeat = home.parent().map(|dir| dir.join("sync_keepalive.heartbeat"));
+    let heartbeat_fresh = || -> bool {
+        let Some(path) = heartbeat.as_ref() else { return true };
+        let Ok(text) = fs::read_to_string(path) else { return true };
+        let Ok(written) = text.trim().parse::<i64>() else { return true };
+        let mut now: libc::timespec = unsafe { std::mem::zeroed() };
+        if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut now) } != 0 {
+            return true;
+        }
+        let now_ms = now.tv_sec as i64 * 1000 + now.tv_nsec as i64 / 1_000_000;
+        now_ms >= written && now_ms - written <= 10_000
+    };
     while exe.exists() && path.exists() {
         if client_pid != 0 && !client_alive(client_pid) {
             client_pid = 0;
             client_lost = true;
         }
-        if client_lost
+        let heartbeat_stale = client_pid != 0 && !heartbeat_fresh();
+        if (client_lost || heartbeat_stale)
             && notify_fd >= 0
             && last_restart
                 .map_or(true, |at| at.elapsed() >= Duration::from_secs(5))

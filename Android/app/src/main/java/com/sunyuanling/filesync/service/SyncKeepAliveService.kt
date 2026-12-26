@@ -1,8 +1,5 @@
 package com.sunyuanling.filesync.service
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -18,13 +15,11 @@ import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
-import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.filesync.data.sync.WebSocketManager
 import com.sunyuanling.filesync.AppConfig
 import com.sunyuanling.filesync.FileSyncApplication
-import com.sunyuanling.filesync.MainActivity
 import com.sunyuanling.filesync.sync.SyncEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +30,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
 
 /** 各模式共用同一个可停止的同步前台服务。 */
 class SyncKeepAliveService : Service() {
@@ -133,6 +129,7 @@ class SyncKeepAliveService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val startedAt = System.currentTimeMillis()
+    @Volatile
     private var last = SyncStatusSnapshot("私有云后台服务","正在恢复同步","点按打开私有云")
     private val binder = Binder()
     override fun onBind(intent: Intent?): IBinder = binder
@@ -141,10 +138,18 @@ class SyncKeepAliveService : Service() {
         return TrafficSample(SystemClock.elapsedRealtime(), TrafficStats.getUidTxBytes(uid), TrafficStats.getUidRxBytes(uid))
     }
 
-/** 优先满足前台服务的通知时限，再读取后台计划并更新通知内容。 */
+    private fun writeHeartbeat() {
+        runCatching {
+            File(applicationContext.noBackupFilesDir, "sync_keepalive.heartbeat")
+                .writeText(SystemClock.elapsedRealtime().toString())
+        }.onFailure { Log.w(TAG, "write heartbeat failed", it) }
+    }
+
+/** 先建立前台服务关联，再由独立通知循环和同步循环各自更新状态。 */
     override fun onCreate() {
         super.onCreate()
-        ensureChannel()
+        SyncNotificationPublisher.ensureChannel(applicationContext)
+        writeHeartbeat()
         // 冷启动时存储可能繁忙，先发布前台服务通知。
         if (!enterForeground(last)) { stopSelf(); return }
         ClientCoreProvider.foreground = true
@@ -169,10 +174,22 @@ class SyncKeepAliveService : Service() {
                 val mode = if ((status?.optInt("daemon_pid") ?: 0) > 0) "Rust 独立服务" else "标准服务"
                 val next = SyncStatusSnapshot(notice?.optString("title") ?: "私有云后台服务",
                     rates, "$rates\n$totals\n$mode · $details")
-                if (next != last || !notificationVisible()) {
-                    if (enterForeground(next)) last = next
-                }
+                last = next
                 delay(3000L)
+            }
+        }
+        // 通知更新使用独立的定时协程，不等待网络检查/同步状态查询。
+        scope.launch(Dispatchers.IO) {
+            var shown = last
+            while (isActive) {
+                writeHeartbeat()
+                delay(2000L)
+                val snapshot = last
+                if (!SyncNotificationPublisher.visible(applicationContext)) {
+                    if (enterForeground(snapshot)) shown = snapshot
+                } else if (snapshot != shown) {
+                    if (SyncNotificationPublisher.publish(applicationContext, snapshot, startedAt)) shown = snapshot
+                }
             }
         }
     }
@@ -180,7 +197,9 @@ class SyncKeepAliveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        Log.w(TAG, "foreground timeout, preserve notification and restart: $fgsType")
+        stopForeground(STOP_FOREGROUND_DETACH)
+        SyncNotificationPublisher.publish(applicationContext, last, startedAt)
         stopSelf()
     }
 
@@ -192,9 +211,10 @@ class SyncKeepAliveService : Service() {
     }
 
     private fun enterForeground(status: SyncStatusSnapshot): Boolean {
-        val notification = buildNotification(status)
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
+        val notification = SyncNotificationPublisher.build(this, status, startedAt)
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        Log.i(TAG, "startForeground sdk=${Build.VERSION.SDK_INT} type=$type")
         return try {
             ServiceCompat.startForeground(this, FG_NOTIF_ID, notification, type)
             true
@@ -202,60 +222,6 @@ class SyncKeepAliveService : Service() {
             Log.e(TAG, "startForeground failed: ${e.message}")
             false
         }
-    }
-
-    /** 通知被划走/被系统隐藏时返回 false；通知权限关闭时不再徒劳重发。 */
-    private fun notificationVisible(): Boolean {
-        val nm = getSystemService(NotificationManager::class.java)
-        if (!nm.areNotificationsEnabled()) return true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = nm.getNotificationChannel(CHANNEL_ID)
-            if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) return true
-        }
-        return runCatching {
-            nm.activeNotifications.any { it.id == FG_NOTIF_ID }
-        }.getOrDefault(true)
-    }
-
-    private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID, "同步保活", NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "保持与服务器的同步连接"
-                setShowBadge(false)
-            }
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        }
-    }
-
-    private fun buildNotification(status: SyncStatusSnapshot): android.app.Notification {
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        fun open(action: String?, code: Int) = PendingIntent.getActivity(
-            this, code, Intent(this, MainActivity::class.java).setAction(action)
-                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP), flags
-        )
-        val stop = PendingIntent.getBroadcast(this, 903, Intent(this, PauseSyncReceiver::class.java), flags)
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
-            .setContentTitle(status.title)
-            .setContentText(status.rates)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(status.details))
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setWhen(startedAt)
-            .setUsesChronometer(true)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setOnlyAlertOnce(true)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .setSilent(true)
-            .setContentIntent(open(null, 900))
-            .addAction(0, "传输列表", open(MainActivity.OPEN_TRANSFERS, 901))
-            .addAction(0, "同步设置", open(MainActivity.OPEN_SYNC_SETTINGS, 902))
-            .addAction(0, "暂停后台运行", stop)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
     }
 }
 

@@ -76,11 +76,15 @@ func (e *Engine) HandleScan(userID uint, deviceID string, report ScanReport) err
 				continue
 			}
 		}
+		h := e.ensureFileHash(&f)
 		it, ok := findItem(items, rel)
 		if !ok {
-			e.createAndEnqueueTask(userID, SourceServer, deviceID, folder, reportFromFolder(folder, f, rel), f.ID, taskTypeForFile(f), hashOf(f))
-		} else if !f.IsDirectory && hashOf(f) != "" && hashOf(f) != it.FileHash {
-			e.createAndEnqueueTask(userID, SourceServer, deviceID, folder, reportFromFolder(folder, f, rel), f.ID, model.TaskTypeDownload, hashOf(f))
+			if !f.IsDirectory && h == "" {
+				continue
+			}
+			e.createAndEnqueueTask(userID, SourceServer, deviceID, folder, reportFromFolder(folder, f, rel), f.ID, taskTypeForFile(f), h)
+		} else if !f.IsDirectory && h != "" && h != it.FileHash {
+			e.createAndEnqueueTask(userID, SourceServer, deviceID, folder, reportFromFolder(folder, f, rel), f.ID, model.TaskTypeDownload, h)
 		}
 	}
 

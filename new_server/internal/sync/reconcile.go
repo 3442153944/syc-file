@@ -63,6 +63,9 @@ func (e *Engine) ReconcileFolderFilesystem(folder model.SyncFolder) (adopted int
 		var existing model.File
 		lookupErr := e.db.Where("user_id = ? AND file_path = ?", folder.UserID, path).First(&existing).Error
 		if lookupErr == nil {
+			if !existing.IsDirectory {
+				e.ensureFileHash(&existing)
+			}
 			return nil // trunk 已有记录，不动
 		}
 		if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
@@ -81,6 +84,12 @@ func (e *Engine) ReconcileFolderFilesystem(folder model.SyncFolder) (adopted int
 				size := fi.Size()
 				f.FileSize = &size
 			}
+			h, hashErr := fileHashOnDisk(path)
+			if hashErr != nil {
+				logger.Logger.Warn("收编远端已有文件计算哈希失败", zap.String("path", path), zap.Error(hashErr))
+				return nil
+			}
+			f.FileHash = &h
 		}
 		if createErr := e.db.Create(&f).Error; createErr != nil {
 			logger.Logger.Warn("收编远端已有文件失败", zap.String("path", path), zap.Error(createErr))

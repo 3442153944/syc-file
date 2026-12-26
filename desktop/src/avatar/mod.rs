@@ -1,5 +1,6 @@
 //! 登录响应只保存头像相对路径，每次请求都以当前选中的节点为根。
-use crate::{AppWindow, Context};
+use crate::lifecycle::app;
+use crate::AppWindow;
 use image::{ImageFormat, ImageReader, RgbaImage};
 use reqwest::Url;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
@@ -83,21 +84,20 @@ pub(crate) fn replace(ui: &AppWindow, image: Image) {
     ui.set_avatar(image);
 }
 
-pub fn load(ui: &AppWindow, ctx: &Context) {
+pub fn load(ui: &AppWindow) {
     let revision = REVISION.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-    let Some(path) = ctx.avatar_path().filter(|p| !p.trim().is_empty()) else {
+    let Some(path) = app().avatar_path().filter(|p| !p.trim().is_empty()) else {
         crate::panels::log("头像", "用户资料无头像", false);
         return;
     };
-    let server = ctx.server();
+    let server = app().server();
     let Some(url) = resolve(&server, &path) else {
         crate::panels::log("头像", "头像地址无效", false);
         return;
     };
-    let generation = ctx.generation();
-    let session = ctx.clone();
+    let generation = app().generation();
     let weak = ui.as_weak();
-    ctx.handle.spawn(async move {
+    app().handle.spawn(async move {
         let result = async {
             let bytes = download(url).await?;
             // 复制原始像素也在后台执行，界面线程只接收最终缓冲区。
@@ -114,7 +114,7 @@ pub fn load(ui: &AppWindow, ctx: &Context) {
         }
         .await;
         let _ = weak.upgrade_in_event_loop(move |ui| {
-            if session.generation() != generation || REVISION.load(Ordering::Relaxed) != revision {
+            if app().generation() != generation || REVISION.load(Ordering::Relaxed) != revision {
                 return;
             }
             let buffer = match result {

@@ -97,6 +97,11 @@ object SyncEngine {
 
     fun onMappingsChanged(clearedFolderId: Long? = null) = triggerCatchUp()
     fun triggerCatchUp() { events?.trySend(Unit) }
+    fun forceAlign() {
+        val ctx = appContext
+        if (events == null && AppConfig.autoSyncEnabled && ctx != null) start(ctx)
+        events?.trySend(Unit)
+    }
     fun refreshInterval() = triggerCatchUp()
 
     private suspend fun config(ctx: Context): JSONObject? {

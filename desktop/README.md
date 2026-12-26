@@ -14,9 +14,9 @@ cargo build --locked
 .\target\debug\filesync-native.exe
 ```
 
-默认使用与旧端相同的主节点。登录页与主窗口右上角均可选择节点，开发时可设置环境变量 `FILESYNC_SERVER` 指向测试服务器。保存的节点、设备 UUID 和主题偏好位于 Windows 的 `%LOCALAPPDATA%\FileSyncNative`。Windows 登录页勾选「记住账号密码」后，成功登录的凭据保存在当前用户的 Windows 凭据管理器。内置中转共用账号，自定义节点只匹配原地址。主动退出登录会关闭自动登录。取消记住可删除已保存的凭据。
+登录页与主窗口右上角共用节点列表。开发时可设置环境变量 `FILESYNC_SERVER` 指向测试服务器。节点列表、设备 UUID 和主题偏好位于 Windows 的 `%LOCALAPPDATA%\FileSyncNative`。Windows 登录页勾选「记住账号密码」后，成功登录的凭据保存在当前用户的 Windows 凭据管理器。主动退出登录会关闭自动登录。取消记住可删除已保存的凭据。
 
-主节点、东京、香港是同一后端的不同中转。切换入口不退出登录，在途请求使用原地址，后续请求使用新入口。上传和下载由共享调度器选择可信线路，香港与主节点共享上游。自定义地址不自动加入内置节点池。
+仅内置主节点 ddns。用户添加的节点均为同一后端的中转，共用登录会话，保存后进入上传和下载的候选池。切换入口不退出登录，在途任务保留原有快照。网络节点设置支持新增、编辑、删除、指定上游、单独测延迟和全部检测。手动检测只请求 ping，不传输上下行样本。旧版手动填写的单个地址可继续使用。
 
 ## 表格耗时诊断
 
@@ -31,8 +31,11 @@ cargo build --locked
 
 ## 模块
 
-- `src/auth.rs` 与 `src/context.rs` 负责连接、认证和会话，复用 `sys_core::client_core::api`。
-- `src/menu.rs` 从服务端目录生成可见菜单和首页快捷操作。桌面菜单直接选择面板，接口权限由服务端校验。
+- `src/main.rs` 只声明模块、引入 Slint 生成代码并调用 `lifecycle::run()`。
+- `src/app/lifecycle.rs` 管理运行时、应用上下文和退出清理。业务模块通过 `use crate::lifecycle::app;` 获取同一个 `app()`，跨登录的异步回调仍需核对会话代次。
+- `src/app/windows.rs` 在 UI 线程统一管理主窗口、快传、日志和更新窗口。窗口按需创建，每个实例只绑定一次。回调持有原窗口弱引用，跨窗口操作通过对应窗口的 `get()` 查找当前实例。
+- `src/auth/` 与 `src/app/context.rs` 负责认证和会话，复用 `sys_core::client_core::api`。节点列表、切换和连通性检测位于 `src/nodes/`。
+- `src/views/menu.rs` 从服务端目录生成可见菜单和首页快捷操作。桌面菜单直接选择面板，接口权限由服务端校验。
 - `src/library` 处理存储空间、文件、分享、传输与同步。传输队列保存在本次会话内。
 - `src/panels` 处理监控、个人资料和系统管理等面板。监控可开启定时刷新。
 - `src/table` 将 `yl_table_core::Grid` 的可见行列和偏移映射到 `ui/components/data-table.slint`。百万行测试验证虚拟窗口和末行定位。当前由 Slint 软件后端绘制，尚未接入表格的 wgpu 绘制管线。

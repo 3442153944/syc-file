@@ -1,12 +1,11 @@
 //! 快传页和小窗共享同一个增量模型。任务编号对应会话内固定的传输槽位，清理卡片不移动槽位。
-use super::{Shared, State, data, transfer::Control};
+use super::{State, data, transfer::Control};
 use crate::{AppWindow, QuickBridge, QuickTask, QuickWindow, diagnostics, shell};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{rc::Rc, time::Duration};
 
 thread_local! {
     static TASKS: Rc<VecModel<QuickTask>> = Rc::new(VecModel::default());
-    static STATE: RefCell<Option<Shared>> = const { RefCell::new(None) };
 }
 
 fn update_count() {
@@ -38,8 +37,7 @@ fn bind(bridge: QuickBridge<'_>) {
     });
 }
 
-pub(super) fn install(ui: &AppWindow, state: Shared) {
-    STATE.set(Some(state));
+pub(super) fn install(ui: &AppWindow) {
     bind(ui.global::<QuickBridge>());
 }
 
@@ -52,7 +50,7 @@ pub(super) fn reset() {
 
 fn command_for(id: i32, action: &str) -> Result<(), String> {
     let index = usize::try_from(id).map_err(|_| "无效快传任务")?;
-    let shared = STATE.with_borrow(Clone::clone).ok_or("请重新登录")?;
+    let shared = super::incoming::shared();
     let mut s = shared.lock().unwrap();
     if !s.jobs.get(index).is_some_and(|row| row[1] == "快传") {
         return Err("任务已结束".into());
@@ -127,8 +125,28 @@ pub(super) fn update(s: &State, index: usize, progress: Option<(i64, i64, Durati
         } else {
             task.detail = format!("{} · {status}", job[2]).into();
         }
-        if let Some(i) = position { rows.set_row_data(i, task); } else { rows.push(task); }
+        if let Some(i) = position {
+            rows.set_row_data(i, task);
+        } else {
+            // 并发任务的首次回调可能乱序，按创建时的槽位编号倒序插入。
+            let at = rows.iter().take_while(|row| row.id > task.id).count();
+            rows.insert(at, task);
+        }
         was_active != (running || paused)
     });
     if changed { update_count(); }
+}
+
+#[test]
+fn newest_task_first_even_when_callbacks_arrive_out_of_order() {
+    let mut state = State::default();
+    for _ in 0..3 {
+        state.jobs.push(vec!["file".into(), "快传".into(), "0".into(), "进行中".into()]);
+        state.links.push(String::new());
+    }
+    for id in [1, 2, 0, 1] {
+        update(&state, id, None);
+    }
+    TASKS.with(|rows| assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), [2, 1, 0]));
+    reset();
 }

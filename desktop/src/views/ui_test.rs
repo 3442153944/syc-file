@@ -1,8 +1,9 @@
 //! 只在内存中渲染登录页和首页，不启动原生窗口、网络服务或登录请求。
-use super::*;
+use crate::*;
+use slint::ComponentHandle;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, PlatformError, WindowAdapter};
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 type Event = Box<dyn FnOnce() + Send>;
 struct Proxy(std::sync::mpsc::Sender<Event>);

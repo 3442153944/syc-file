@@ -1,12 +1,14 @@
 import { Nodes } from "@ui/components/node-switcher/bridge.slint";
-import { LineEdit, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
+import { NodeManager } from "@ui/components/node-switcher/components/manager.slint";
 import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
 import { Theme, Card } from "@ui/theme.slint";
 
 export component NodePanel inherits Rectangle {
     in property <string> server;
     if !Nodes.hover-open : TouchArea { clicked => { Nodes.open(0); } }
-    Card {
+    if Nodes.panel == 2 && Nodes.pending == "" : NodeManager { server: root.server; }
+    if Nodes.panel == 1 || Nodes.pending != "" : Card {
         x: max(Theme.rpx(8), min(root.width - self.width - Theme.rpx(16), Nodes.anchor-x - self.width));
         y: max(Theme.rpx(8), Nodes.anchor-y);
         width: min(root.width * 0.92, Theme.rpx(342));
@@ -42,29 +44,28 @@ export component NodePanel inherits Rectangle {
                             description: item.name + " " + item.state;
                             selected: item.url == root.server;
                             height: Theme.rpx(40);
-                            Text { x: Theme.rpx(10); text: item.name; color: item.url == root.server ? Theme.primary : Theme.text; vertical-alignment: center; }
-                            Text { text: item.state; width: parent.width - Theme.rpx(10); x: 0; color: item.state == "不可达" ? Theme.danger : Theme.muted; horizontal-alignment: right; vertical-alignment: center; font-size: Theme.rpx(12); }
+                            HorizontalLayout {
+                                padding-left: Theme.rpx(10); padding-right: Theme.rpx(10); spacing: Theme.rpx(8);
+                                Text {
+                                    text: item.name; color: item.url == root.server ? Theme.primary : Theme.text;
+                                    vertical-alignment: center; horizontal-stretch: 1; overflow: elide;
+                                }
+                                Text {
+                                    text: item.state; font-size: Theme.rpx(12); vertical-alignment: center;
+                                    color: item.state == "不可达" ? Theme.danger : item.state.ends-with("ms") ? Theme.primary : Theme.muted;
+                                }
+                            }
                             clicked => {
                                 Nodes.hover-open = false;
                                 if item.url == root.server { Nodes.open(0); } else { Nodes.select(item.url, false); }
                             }
                         }
                         Rectangle { height: Theme.line; background: Theme.border; }
-                        YlButton { text: "立即检测所有节点"; clicked => { Nodes.detect(); } }
+                        YlButton { text: "立即检测所有节点"; clicked => { Nodes.detect(""); } }
                         YlButton { text: "网络节点设置…"; clicked => { Nodes.open(2); } }
                     }
-                    if Nodes.pending == "" && Nodes.panel == 2 : VerticalLayout {
-                        spacing: Theme.rpx(10);
-                        Text { text: "网络节点设置"; font-weight: 600; color: Theme.text; }
-                        Text { text: "当前入口  " + root.server; wrap: char-wrap; color: Theme.muted; font-size: Theme.rpx(12); }
-                        Text { text: "自定义中转地址"; color: Theme.text; }
-                        address := LineEdit { text: Nodes.custom; placeholder-text: "https://"; accepted => { Nodes.select(self.text,false); } }
-                        if Nodes.error != "" : Text { text: Nodes.error; wrap: word-wrap; color: Theme.danger; }
-                        HorizontalLayout {
-                            spacing: Theme.rpx(6);
-                            YlButton { text: "返回"; clicked => { Nodes.open(1); } }
-                            YlButton { text: "保存并使用"; variant: YlButtonStyle.primary; clicked => { Nodes.select(address.text,false); } }
-                        }
+                    if Nodes.error != "" : Text {
+                        text: Nodes.error; wrap: word-wrap; color: Theme.danger;
                     }
                 }
             }

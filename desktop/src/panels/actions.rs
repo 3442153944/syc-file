@@ -1,6 +1,6 @@
 //! 将已确认的面板操作映射到具体接口，区分表单提交和针对所选记录的变更。
+use crate::lifecycle::app;
 use super::data::response;
-use crate::Context;
 use serde_json::{Value, json};
 use sys_core::client_core::api::client::{ApiClient, ApiResponse};
 
@@ -11,8 +11,8 @@ pub struct Edit {
     pub record: Option<Value>,
 }
 
-pub async fn apply(ctx: &Context, page: &str, edit: Edit) -> Result<(), String> {
-    let c = ctx.client()?;
+pub async fn apply(page: &str, edit: Edit) -> Result<(), String> {
+    let c = app().client()?;
     let v = edit.value.trim();
     let action = edit.action.as_str();
     let result: ApiResponse<Value> = match (page, action) {
@@ -20,7 +20,7 @@ pub async fn apply(ctx: &Context, page: &str, edit: Edit) -> Result<(), String> 
             let body = json!({
                 "content": edit.value,
                 "content_type": "text",
-                "device_id": ctx.device_id(),
+                "device_id": app().device_id(),
                 "device_name": "云梯桌面端"
             });
             c.post("/clipboard/push", &body).await?

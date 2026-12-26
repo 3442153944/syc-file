@@ -12,7 +12,8 @@ mod stack;
 pub(crate) mod plot;
 pub(crate) mod system;
 
-use crate::{AppWindow, Context, PanelsBridge};
+use crate::lifecycle::app;
+use crate::{AppWindow, PanelsBridge};
 use data::Snapshot;
 use serde_json::{Value, json};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -66,10 +67,10 @@ pub(crate) fn detach() {
 }
 
 /// 绑定面板回调，弱引用避免回调延长窗口寿命。
-pub fn install(ui: &AppWindow, ctx: Context) {
-    admin::install(ui, ctx.clone());
-    release::install(ui, ctx.clone());
-    system::install(ui, ctx.clone());
+pub fn install(ui: &AppWindow) {
+    admin::install(ui);
+    release::install(ui);
+    system::install(ui);
     ui.global::<PanelsBridge>().on_row_enabled(|page, index, action| {
         row_enabled(page.as_str(), index, action.as_str())
     });
@@ -93,17 +94,15 @@ pub fn install(ui: &AppWindow, ctx: Context) {
         })
     });
     let weak = ui.as_weak();
-    let tabs = ctx.clone();
     ui.global::<PanelsBridge>().on_show_tab(move |page| {
         if let Some(ui) = weak.upgrade() {
-            open(&ui, &tabs, page.as_str());
+            open(&ui, page.as_str());
         }
     });
     let weak = ui.as_weak();
-    let requests = ctx.clone();
     ui.global::<PanelsBridge>().on_run(move |action| {
         if let Some(ui) = weak.upgrade() {
-            run(&ui, &requests, action.as_str());
+            run(&ui, action.as_str());
         }
     });
     let weak = ui.as_weak();
@@ -119,7 +118,7 @@ pub fn install(ui: &AppWindow, ctx: Context) {
                 return String::new();
             };
             if page == "Processes" {
-                system::processes(&ui, &ctx, record["name"].as_str().unwrap_or_default());
+                system::processes(&ui, record["name"].as_str().unwrap_or_default());
             }
             if page == "ClipboardSync" {
                 if let Some(s) = record["content"].as_str() {
@@ -166,11 +165,11 @@ fn clear_form(b: &PanelsBridge) {
 }
 
 /// 切换或离开页面时作废上一批请求，清除表单、确认状态和选中行。空页面不发请求。
-pub fn open(ui: &AppWindow, ctx: &Context, page: &str) {
+pub fn open(ui: &AppWindow, page: &str) {
     if page != "AppUpdateManage" {
         release::leave(ui);
     }
-    system::enter(ui, ctx, page);
+    system::enter(ui, page);
     let page = if page == "System" { "CpuHistory" } else { page };
     let b = ui.global::<PanelsBridge>();
     b.set_revision(b.get_revision().wrapping_add(1));
@@ -201,11 +200,11 @@ pub fn open(ui: &AppWindow, ctx: &Context, page: &str) {
     b.set_actions(strings(actions.iter().copied()));
     b.set_hint(hint.into());
     if !page.is_empty() {
-        run(ui, ctx, "刷新");
+        run(ui, "刷新");
     }
 }
 
-fn run(ui: &AppWindow, ctx: &Context, cmd: &str) {
+fn run(ui: &AppWindow, cmd: &str) {
     let b = ui.global::<PanelsBridge>();
     let page = b.get_current().to_string();
     if page == "Processes" {
@@ -215,11 +214,11 @@ fn run(ui: &AppWindow, ctx: &Context, cmd: &str) {
         return;
     }
     // 登录代次区分账户，页面修订号区分同一账户的多次查询。回到界面线程后须同时匹配。
-    let generation = ctx.generation();
+    let generation = app().generation();
     let revision = b.get_revision().wrapping_add(1);
     b.set_revision(revision);
     if page == "VpsNodeManage" && matches!(cmd, "检查节点" | "全部探活") {
-        node_check::start(ui, ctx, cmd == "全部探活", revision);
+        node_check::start(ui, cmd == "全部探活", revision);
         return;
     }
     // 与确认栏共用操作名，切换选中行会取消尚未提交的确认。服务端仍负责权限校验。
@@ -289,10 +288,9 @@ fn run(ui: &AppWindow, ctx: &Context, cmd: &str) {
     });
     b.set_busy(true);
     let weak = ui.as_weak();
-    let task = ctx.clone();
     let cmd = cmd.to_owned();
-    ctx.handle.spawn(async move {
-        if task.generation() != generation {
+    app().handle.spawn(async move {
+        if app().generation() != generation {
             return;
         }
         let result = match edit {
@@ -300,16 +298,16 @@ fn run(ui: &AppWindow, ctx: &Context, cmd: &str) {
                 if e.action == "上下行测速（各 1 MiB）"
                     && matches!(page.as_str(), "ServerSettings" | "Speedtest") =>
             {
-                speed::measure(&task.server()).await.map(Some)
+                speed::measure(&app().server()).await.map(Some)
             }
-            Some(e) => actions::apply(&task, &page, e).await.map(|_| None),
-            None => data::fetch(&task, &page, number, &key, &platform, days)
+            Some(e) => actions::apply(&page, e).await.map(|_| None),
+            None => data::fetch(&page, number, &key, &platform, days)
                 .await
                 .map(Some),
         };
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let b = ui.global::<PanelsBridge>();
-            if b.get_revision() != revision || task.generation() != generation {
+            if b.get_revision() != revision || app().generation() != generation {
                 return;
             }
             b.set_busy(false);
@@ -322,7 +320,7 @@ fn run(ui: &AppWindow, ctx: &Context, cmd: &str) {
                 Ok(None) => {
                     clear_form(&b);
                     ui.set_notice(format!("{cmd}成功").into());
-                    run(&ui, &task, "刷新");
+                    run(&ui, "刷新");
                 }
                 Err(message) => {
                     if !write || matches!(page.as_str(), "Speedtest" | "ServerSettings") {

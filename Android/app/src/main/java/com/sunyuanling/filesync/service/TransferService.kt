@@ -2,6 +2,8 @@ package com.sunyuanling.filesync.service
 
 import android.app.*
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.sunyuanling.filesync.MainActivity
@@ -34,7 +36,9 @@ class TransferService : Service() {
     override fun onCreate() {
         super.onCreate()
         notifications.createNotificationChannel(NotificationChannel(channel, "后台文件传输", NotificationManager.IMPORTANCE_LOW))
-        startForeground(notificationId, notice("正在读取传输队列"))
+        if (Build.VERSION.SDK_INT >= 34) startForeground(notificationId, notice("正在读取传输队列"),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        else startForeground(notificationId, notice("正在读取传输队列"))
     }
 
     /** 仅在队列无可执行任务时退出。旧轮询不能停止刚接到新命令的服务实例。 */

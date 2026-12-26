@@ -46,7 +46,6 @@
 
     <!-- 前台下载服务 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 强制保活：申请加入电池优化白名单（同步设置页跳系统弹窗） -->
@@ -86,7 +85,10 @@
                 android:process=":client_core"
                 android:stopWithTask="false"
                 android:exported="false"
-                android:foregroundServiceType="dataSync" />
+                android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                      android:value="User enabled background file transfer with visible progress notification" />
+        </service>
 
         <activity android:name=".share.QuickShareActivity" android:exported="true" android:label="FileSync 快传">
             <intent-filter>
@@ -97,7 +99,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".share.QuickShareDropActivity" android:exported="false" android:excludeFromRecents="true" />
-        <service android:name=".service.QuickShareService" android:exported="false" android:foregroundServiceType="dataSync|specialUse">
+        <service android:name=".service.QuickShareService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User enabled floating file drop target for quick sharing" />
         </service>
 
@@ -115,7 +117,10 @@
                 android:process=":client_core"
                 android:stopWithTask="false"
                 android:exported="false"
-                android:foregroundServiceType="dataSync" />
+                android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                      android:value="Ongoing user enabled file synchronization service with visible status notification" />
+        </service>
 
         <!-- 开机/升级后恢复用户显式开启的保活；force-stop 或通知栏关闭后不恢复 -->
         <receiver

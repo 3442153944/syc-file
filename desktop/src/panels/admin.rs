@@ -1,5 +1,6 @@
 //! 管理弹窗只保存草稿。目标 ID 来自列表原始记录，提交通道不接收界面构造的 URL。
-use super::{AppWindow, Context, PanelsBridge, RECORDS, data::response, row_access, strings};
+use crate::lifecycle::app;
+use super::{AppWindow, PanelsBridge, RECORDS, data::response, row_access, strings};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model, ModelRc};
 #[path = "route_editor.rs"]
@@ -28,7 +29,7 @@ enum Request {
     Update(String, Value),
 }
 
-fn submit(ui: &AppWindow, ctx: &Context, req: Request) {
+fn submit(ui: &AppWindow, req: Request) {
     let b = ui.global::<PanelsBridge>();
     if b.get_busy() { return; }
     let revision = b.get_revision().wrapping_add(1);
@@ -36,14 +37,13 @@ fn submit(ui: &AppWindow, ctx: &Context, req: Request) {
     b.set_busy(true);
     b.set_editor_error("".into());
     let weak = ui.as_weak();
-    let generation = ctx.generation();
-    let actor = ctx.clone();
+    let generation = app().generation();
     let guest = matches!(&req, Request::Create("/admin/guests", _));
     let permissions = matches!(&req, Request::Permissions);
-    ctx.handle.spawn(async move {
-        if actor.generation() != generation { return; }
+    app().handle.spawn(async move {
+        if app().generation() != generation { return; }
         let result: Result<Value, String> = async {
-            let client = actor.client()?;
+            let client = app().client()?;
             response(match req {
                 Request::Permissions => client.get("/admin/guest-routes", None).await?,
                 Request::Create(path, body) => client.post(path, &body).await?,
@@ -52,7 +52,7 @@ fn submit(ui: &AppWindow, ctx: &Context, req: Request) {
         }.await;
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let b = ui.global::<PanelsBridge>();
-            if actor.generation() != generation || b.get_revision() != revision { return; }
+            if app().generation() != generation || b.get_revision() != revision { return; }
             b.set_busy(false);
             super::log(&b.get_current(), if permissions { "加载授权页面" } else { "保存" }, result.is_ok());
             match result {
@@ -73,12 +73,12 @@ fn submit(ui: &AppWindow, ctx: &Context, req: Request) {
                 Ok(_) => {
                     reset(&b);
                     ui.set_notice("已保存".into());
-                    super::run(&ui, &actor, "刷新");
+                    super::run(&ui, "刷新");
                 }
                 Err(e) if b.get_editor().is_empty() => {
                     ui.set_notice(e.into());
                     // 下拉框有本地选中状态，失败时重新加载真实权限。
-                    super::run(&ui, &actor, "刷新");
+                    super::run(&ui, "刷新");
                 }
                 Err(e) => b.set_editor_error(e.into()),
             }
@@ -125,7 +125,7 @@ fn request(b: &PanelsBridge<'_>) -> Result<Request, String> {
     }
 }
 
-pub(super) fn install(ui: &AppWindow, ctx: Context) {
+pub(super) fn install(ui: &AppWindow) {
     let bridge = ui.global::<PanelsBridge>();
     bridge.on_set_grant({
         let weak = ui.as_weak();
@@ -139,7 +139,6 @@ pub(super) fn install(ui: &AppWindow, ctx: Context) {
         }
     });
     let weak = ui.as_weak();
-    let task = ctx.clone();
     bridge.on_edit_admin(move |kind, index| {
         let Some(ui) = weak.upgrade() else { return };
         let b = ui.global::<PanelsBridge>();
@@ -148,7 +147,7 @@ pub(super) fn install(ui: &AppWindow, ctx: Context) {
         reset(&b);
         b.set_confirm("".into());
         if kind.is_empty() {
-            if old == "访客账号" { super::run(&ui, &task, "刷新"); }
+            if old == "访客账号" { super::run(&ui, "刷新"); }
             return;
         }
         let record = row(index).unwrap_or_default();
@@ -157,7 +156,7 @@ pub(super) fn install(ui: &AppWindow, ctx: Context) {
             ("UserManage", "新建用户") => b.set_editor("新建用户".into()),
             ("GuestManage" | "UserManage", "新建访客") => {
                 b.set_editor("新建访客".into());
-                submit(&ui, &task, Request::Permissions);
+                submit(&ui, Request::Permissions);
             }
             ("UserManage", "修改邮箱") if row_access::allowed(&page, &record, &kind) => {
                 b.set_selected(index);
@@ -174,12 +173,11 @@ pub(super) fn install(ui: &AppWindow, ctx: Context) {
         }
     });
     let weak = ui.as_weak();
-    let task = ctx.clone();
     bridge.on_save_admin(move || {
         let Some(ui) = weak.upgrade() else { return };
         let b = ui.global::<PanelsBridge>();
         match request(&b) {
-            Ok(req) => submit(&ui, &task, req),
+            Ok(req) => submit(&ui, req),
             Err(e) => b.set_editor_error(e.into()),
         }
     });
@@ -193,6 +191,6 @@ pub(super) fn install(ui: &AppWindow, ctx: Context) {
         if !row_access::allowed("UserManage", &record, "级别") || record["level"] == level { return; }
         let Some(id) = record["id"].as_u64() else { return };
         b.set_confirm("".into());
-        submit(&ui, &ctx, Request::Update(format!("/admin/users/{id}/level"), json!({"level":level})));
+        submit(&ui, Request::Update(format!("/admin/users/{id}/level"), json!({"level":level})));
     });
 }

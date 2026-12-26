@@ -1,5 +1,6 @@
 //! 桌面只按服务端目录控制菜单和快捷入口的可见性，账户操作独立收进头像菜单。
-use crate::{AppWindow, Context, Entry, Group, dashboard, library, panels};
+use crate::lifecycle::app;
+use crate::{AppWindow, Entry, Group, dashboard, library, panels};
 use serde::Deserialize;
 use slint::ComponentHandle;
 use sys_core::client_core::api::client::ApiClient;
@@ -175,11 +176,11 @@ impl Menu {
 }
 
 // F5 与设置中的刷新复用当前页面的查询，不能重新调用 navigate 清空目录和筛选。
-fn refresh_current(ui: &AppWindow, ctx: &Context) {
+fn refresh_current(ui: &AppWindow) {
     use crate::{LibraryBridge, PanelsBridge, ProfileBridge, ReleaseBridge, SpacesBridge, SystemBridge};
     let page = ui.get_page();
-    if page != "PersonalCenter" && ui.get_avatar().size().width == 0 && ctx.avatar_path().is_some() {
-        crate::avatar::load(ui, ctx);
+    if page != "PersonalCenter" && ui.get_avatar().size().width == 0 && app().avatar_path().is_some() {
+        crate::avatar::load(ui);
     }
     if ui.get_library() {
         let files = ui.global::<LibraryBridge>();
@@ -197,7 +198,7 @@ fn refresh_current(ui: &AppWindow, ctx: &Context) {
     }
     match page.as_str() {
         "" => return,
-        "Dashboard" => { dashboard::refresh(ui, ctx); return; }
+        "Dashboard" => { dashboard::refresh(ui); return; }
         "PersonalCenter" => { ui.global::<ProfileBridge>().invoke_action("refresh".into()); return; }
         _ => {}
     }
@@ -213,21 +214,19 @@ fn refresh_current(ui: &AppWindow, ctx: &Context) {
         if panel.get_current() == "Processes" {
             // 历史快照不能被 F5 静默替换成实时数据。
             if !system.get_snapshot().is_empty() { return; }
-            panels::system::processes(ui, ctx, &system.get_process_name());
+            panels::system::processes(ui, &system.get_process_name());
         }
     }
     panel.invoke_run("刷新".into());
 }
 
-pub fn install(ui: &AppWindow, ctx: Context) {
+pub fn install(ui: &AppWindow) {
     use slint::Model;
     let weak = ui.as_weak();
-    let refresh = ctx.clone();
     ui.on_refresh_page(move || {
-        if let Some(ui) = weak.upgrade() { refresh_current(&ui, &refresh); }
+        if let Some(ui) = weak.upgrade() { refresh_current(&ui); }
     });
     let weak = ui.as_weak();
-    let app = ctx.clone();
     ui.on_navigate(move |name| {
         let Some(ui) = weak.upgrade() else { return };
         if !ui.get_logged_in() {
@@ -270,7 +269,6 @@ pub fn install(ui: &AppWindow, ctx: Context) {
         crate::websocket::set_monitor(matches!(p, "Dashboard" | "System" | "Network"));
         panels::open(
             &ui,
-            &app,
             if is_library || matches!(p, "Dashboard" | "PersonalCenter") {
                 ""
             } else {
@@ -283,10 +281,10 @@ pub fn install(ui: &AppWindow, ctx: Context) {
             profile.invoke_action("load".into());
         }
         if is_library {
-            library::open(&ui, &app, p)
+            library::open(&ui, p)
         }
         if p == "Dashboard" {
-            dashboard::refresh(&ui, &app)
+            dashboard::refresh(&ui)
         }
     });
     let weak = ui.as_weak();
@@ -296,7 +294,7 @@ pub fn install(ui: &AppWindow, ctx: Context) {
         crate::websocket::stop();
         crate::update::logout();
         ui.global::<crate::ProfileBridge>().invoke_action("leave".into());
-        ctx.clear();
+        app().clear();
         crate::shell::forget_login();
         crate::hotkey::logout(&ui);
         crate::shell::close_auxiliary();
@@ -308,7 +306,7 @@ pub fn install(ui: &AppWindow, ctx: Context) {
         ui.set_initials(Default::default());
         ui.set_account_entries(Default::default());
         library::reset(&ui);
-        panels::open(&ui, &ctx, "");
+        panels::open(&ui, "");
         ui.set_logged_in(false);
         ui.set_page("".into());
         ui.set_selected_group(-1);

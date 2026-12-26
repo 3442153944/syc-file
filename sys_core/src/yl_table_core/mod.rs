@@ -45,7 +45,10 @@ pub async fn request_table_device(
                 continue;
             }
         };
-        match adapter.request_device(&Default::default()).await {
+        match adapter.request_device(&wgpu::DeviceDescriptor {
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            ..Default::default()
+        }).await {
             Ok((device, queue)) => return Ok((adapter, device, queue)),
             Err(e) => errors.push(e.to_string()),
         }

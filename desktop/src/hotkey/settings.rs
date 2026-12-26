@@ -1,6 +1,7 @@
 //! 录制仅消费快传设置中获得焦点的按键。全局注册在用户点击保存后进行。
+use crate::lifecycle::app;
 use super::{clear, label, set};
-use crate::{AppWindow, Context, HotkeyBridge, Overview};
+use crate::{AppWindow, HotkeyBridge, Overview};
 use slint::{ComponentHandle, platform::Key};
 
 fn encode(text: &str, modifiers: i32) -> Option<String> {
@@ -60,7 +61,7 @@ pub fn login(ui: &AppWindow, encoded: &str) {
     }
 }
 
-pub fn install_settings(ui: &AppWindow, ctx: Context) {
+pub fn install_settings(ui: &AppWindow) {
     let b = ui.global::<HotkeyBridge>();
     b.set_supported(cfg!(windows));
     b.on_label(|value| label(value.as_str()).into());
@@ -82,7 +83,7 @@ pub fn install_settings(ui: &AppWindow, ctx: Context) {
             || !ui.global::<Overview>().get_show_share() {
             return;
         }
-        let Ok(api) = ctx.client() else { return };
+        let Ok(api) = app().client() else { return };
         let previous = b.get_active().to_string();
         if let Err(err) = set(encoded.as_str()) {
             crate::panels::log("快捷键", "切换全局快捷键", false);
@@ -98,15 +99,14 @@ pub fn install_settings(ui: &AppWindow, ctx: Context) {
         b.set_status("正在保存快捷键…".into());
         let saved = b.get_saved().to_string();
         let encoded = encoded.to_string();
-        let generation = ctx.generation();
-        let session = ctx.clone();
-        ctx.handle.spawn(async move {
+        let generation = app().generation();
+        app().handle.spawn(async move {
             // 服务端按字段更新，只提交热键，保留用户已设置的有效期。
             let result = api.post::<serde_json::Value, _>(
                 "/user/quick-share-settings", &serde_json::json!({"hotkey": encoded}),
             ).await;
             let _ = slint::invoke_from_event_loop(move || {
-                if generation != session.generation() || !crate::shell::logged_in() { return; }
+                if generation != app().generation() || !crate::shell::logged_in() { return; }
                 if result.is_ok_and(|r| r.is_ok()) {
                     crate::shell::hotkey_saved(&encoded, &encoded, "已保存并启用快传快捷键");
                 } else if set(&previous).is_ok() {

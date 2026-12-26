@@ -17,8 +17,10 @@ package synccore
 import "C"
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
 	"unsafe"
 )
 
@@ -112,6 +114,38 @@ func HashChunk(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// FileHash 计算磁盘上完整文件的 BLAKE3 十六进制哈希。
+// 使用共享 Rust 核心的 fc_describe，避免 Go 侧维护第二份哈希实现。
+func FileHash(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	const chunkSize uint64 = 1024 * 1024
+	size := uint64(0)
+	if info.Size() > 0 {
+		size = uint64(info.Size())
+	}
+	leafCap := (size + chunkSize - 1) / chunkSize
+	leaves := make([]byte, int(leafCap)*HashSize)
+	var root, digest [HashSize]byte
+	cp := C.CString(path)
+	defer C.free(unsafe.Pointer(cp))
+	var leavesPtr *C.uint8_t
+	if len(leaves) > 0 {
+		leavesPtr = (*C.uint8_t)(unsafe.Pointer(&leaves[0]))
+	}
+	n := C.fc_describe(
+		cp, C.uint64_t(chunkSize), leavesPtr, C.size_t(leafCap),
+		(*C.uint8_t)(unsafe.Pointer(&root[0])),
+		(*C.uint8_t)(unsafe.Pointer(&digest[0])),
+	)
+	if n < 0 {
+		return "", codeToErr(C.int32_t(n))
+	}
+	return hex.EncodeToString(digest[:]), nil
 }
 
 // MerkleRoot 从叶子哈希（leaves 为若干 32 字节哈希拼接）构造 Merkle 树根。

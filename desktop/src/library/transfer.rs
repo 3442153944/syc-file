@@ -1,6 +1,7 @@
 // 负责文件选择、传输控制和进度回传。上传与快传共用 sys_core 的上传流程。
 use super::host::DesktopHost;
 use super::*;
+use crate::lifecycle::app;
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -37,28 +38,6 @@ async fn controlled(
 }
 
 pub fn start(
-    _ui: &AppWindow,
-    ctx: &Context,
-    state: &Shared,
-    action: &str,
-    item: Item,
-    provided: Option<Vec<std::path::PathBuf>>,
-) -> Result<(), String> {
-    enqueue(ctx, state, action, item, provided)
-}
-
-/// 托盘和资源管理器入口只依赖当前会话和进程内任务列表。
-pub(super) fn quick(
-    ctx: &Context,
-    state: &Shared,
-    files: Option<Vec<std::path::PathBuf>>,
-) -> Result<(), String> {
-    enqueue(ctx, state, "quick", Item::default(), files)
-}
-
-fn enqueue(
-    ctx: &Context,
-    state: &Shared,
     action: &str,
     item: Item,
     provided: Option<Vec<std::path::PathBuf>>,
@@ -66,24 +45,23 @@ fn enqueue(
     if crate::update::blocked() {
         return Err("请先完成客户端更新".into());
     }
-    ctx.client()?;
-    let generation = ctx.generation();
-    let context = ctx.clone();
+    app().client()?;
+    let generation = app().generation();
     let action = action.to_string();
-    let state = state.clone();
+    let state = incoming::shared();
     // 打开文件选择器前固定上传目录，避免等待期间切换页面改变目标路径。
     let (remote, planner) = {
         let s = state.lock().unwrap();
         (s.q.path.clone(), s.planner.clone())
     };
     let owner = state.clone();
-    let task = ctx.handle.spawn(async move {
+    let task = app().handle.spawn(async move {
         let dialog = rfd::AsyncFileDialog::new();
         if action == "pick" {
             if let Some(f) = dialog.pick_folder().await {
                 let path = f.path().to_string_lossy().into_owned();
                 let _ = slint::invoke_from_event_loop(move || {
-                    if context.generation() != generation {
+                    if app().generation() != generation {
                         return;
                     }
                     if let Some(ui) = crate::shell::main_window() {
@@ -117,7 +95,7 @@ fn enqueue(
                 .collect()
         };
         for file in files {
-            if context.generation() != generation {
+            if app().generation() != generation {
                 break;
             }
             let path = file.as_path();
@@ -152,16 +130,20 @@ fn enqueue(
             if quick {
                 let shared = state.clone();
                 let _ = slint::invoke_from_event_loop(move || {
+                    if app().generation() != generation { return; }
                     let s = shared.lock().unwrap();
                     if s.generation == generation {
                         quick_tasks::update(&s, index, Some((0, total_bytes, Duration::ZERO)));
+                        let file = s.jobs[index][0].clone();
+                        drop(s);
+                        crate::shell::notify_background("快传开始", &file, false);
+                        crate::shell::notice(&format!("快传 {file} 已开始"));
                     }
                 });
             }
             // 限制发送到界面线程的进度更新频率，最后一次更新不受间隔限制。
             let last = Mutex::new(None::<Instant>);
             let shared = state.clone();
-            let session = context.clone();
             let progress: upload::ProgressFn = Arc::new(move |sent, total| {
                 let mut last = last.lock().unwrap();
                 if sent != total && last.is_some_and(|t| t.elapsed() < Duration::from_millis(200)) {
@@ -169,9 +151,8 @@ fn enqueue(
                 }
                 *last = Some(Instant::now());
                 let shared = shared.clone();
-                let current = session.clone();
                 let _ = slint::invoke_from_event_loop(move || {
-                    if current.generation() != generation {
+                    if app().generation() != generation {
                         return;
                     }
                     let mut s = shared.lock().unwrap();
@@ -199,7 +180,7 @@ fn enqueue(
                 async {
                     // 每个文件开始时取得一次入口快照。切换节点不会中断在途分片，
                     // 但同一批次尚未开始的下一个文件会使用新入口。
-                    let client = context.transfer_client(generation)?;
+                    let client = app().transfer_client(generation)?;
                     // 节点池必须从同一份快照推导，不能在切换窗口期读到另一套线路。
                     let relays = crate::nodes::relays(client.server_url());
                     let settings = host::settings(
@@ -226,21 +207,19 @@ fn enqueue(
                             &settings,
                             path,
                             &remote,
-                            context.device_id(),
-                            quick,
+                            quick.then_some(generation),
                             progress,
                         )
                         .await
                     }
                 },
                 receive,
-                || context.generation() == generation,
+                || app().generation() == generation,
             )
             .await;
             let shared = state.clone();
-            let current = context.clone();
             let _ = slint::invoke_from_event_loop(move || {
-                if current.generation() != generation {
+                if app().generation() != generation {
                     return;
                 }
                 let mut s = shared.lock().unwrap();
@@ -283,6 +262,9 @@ fn enqueue(
                         "，可在任务列表复制链接"
                     });
                 }
+                if quick {
+                    crate::shell::notify_background(&format!("快传{outcome}"), &msg, outcome == "失败");
+                }
                 crate::shell::notice(&msg);
                 let Some(ui) = crate::shell::main_window() else { return };
                 let b = ui.global::<LibraryBridge>();
@@ -301,19 +283,20 @@ async fn upload_file(
     settings: &upload::PlannerSettings,
     path: &Path,
     remote: &str,
-    device: String,
-    quick: bool,
+    quick_generation: Option<u64>,
     progress: upload::ProgressFn,
 ) -> Result<String, String> {
     let options = upload::UploadOptions {
-        device_id: device.into(),
-        quick_share: quick,
+        device_id: app().device_id().into(),
+        quick_share: quick_generation.is_some(),
         ..Default::default()
     };
     let host = upload::Client::new(Arc::new(host));
-    if quick {
-        let result =
-            upload::quick_share_upload(&host, path, "", &options, progress, settings).await?;
+    if let Some(generation) = quick_generation {
+        let result = upload::quick_share_upload_with_entry(
+            &host, path, "", &options, progress, settings,
+            || app().transfer_client(generation).map(|api| api.server_url().to_owned()),
+        ).await?;
         Ok(format!("{}{}", result.entry_url, result.url_path))
     } else {
         upload::upload(&host, path, remote, &options, progress, settings).await?;

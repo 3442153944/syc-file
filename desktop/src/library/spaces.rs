@@ -1,6 +1,7 @@
 //! 下级空间和存储池的启停。用户编号、容量与到期时间始终取原始快照，不能由显示文字反推。
+use crate::lifecycle::app;
 use super::{check, data::size};
-use crate::{AppWindow, Context, SpacesBridge, model, table};
+use crate::{AppWindow, SpacesBridge, model, table};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, SharedString};
 use std::sync::{Arc, Mutex};
@@ -95,10 +96,10 @@ async fn list(api: &ApiClient, actor: Actor, pools: bool) -> Result<Vec<Row>, St
     Ok(items.iter().filter_map(|v| row(actor, pools, v)).collect())
 }
 
-async fn apply(api: &ApiClient, actor: Actor, change: &Change, session: &Context, generation: u64) -> Result<(), String> {
+async fn apply(api: &ApiClient, actor: Actor, change: &Change, generation: u64) -> Result<(), String> {
     // 确认前后若其他管理员调整过配置，要求重新加载并核对，不能用旧值直接覆盖。
     let rows = list(api, actor, change.pools).await?;
-    if session.generation() != generation { return Err("账号已切换".into()); }
+    if app().generation() != generation { return Err("账号已切换".into()); }
     if !rows.iter().any(|row| row.change.as_ref() == Some(change)) {
         return Err("配置或权限已变化，请刷新后重新确认".into());
     }
@@ -135,7 +136,7 @@ pub fn set_actor(ui: &AppWindow, id: u64, level: i64) {
     b.invoke_actor(id.to_string().into(), b.get_level());
 }
 
-pub fn install(ui: &AppWindow, ctx: Context) {
+pub fn install(ui: &AppWindow) {
     let state = Shared::default();
     let b = ui.global::<SpacesBridge>();
     let actor = state.clone();
@@ -179,7 +180,7 @@ pub fn install(ui: &AppWindow, ctx: Context) {
                 || s.targets.get(b.get_selected() as usize) != Some(&pending) { return; }
             pending
         } else { None };
-        let Ok(api) = ctx.client() else { return };
+        let Ok(api) = app().client() else { return };
         s.targets.clear();
         let actor = s.actor;
         drop(s);
@@ -187,23 +188,22 @@ pub fn install(ui: &AppWindow, ctx: Context) {
         b.set_pools(pools);
         b.set_busy(true);
         let revision = b.get_revision();
-        let generation = ctx.generation();
+        let generation = app().generation();
         let weak = ui.as_weak();
-        let session = ctx.clone();
         let targets = state.clone();
         // 回调在界面线程重新绑定目标，后台只保留本次请求的不可变快照。
-        ctx.handle.spawn(async move {
+        app().handle.spawn(async move {
             let message = if let Some(change) = change {
-                match apply(&api, actor, &change, &session, generation).await {
+                match apply(&api, actor, &change, generation).await {
                     Ok(()) => format!("{}成功", change.action()),
                     Err(e) => e,
                 }
             } else { String::new() };
-            if session.generation() != generation { return; }
+            if app().generation() != generation { return; }
             let result = list(&api, actor, pools).await;
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 let b = ui.global::<SpacesBridge>();
-                if session.generation() != generation || b.get_revision() != revision { return; }
+                if app().generation() != generation || b.get_revision() != revision { return; }
                 b.set_busy(false);
                 match result {
                     Ok(rows) => {

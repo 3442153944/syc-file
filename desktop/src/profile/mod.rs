@@ -1,8 +1,8 @@
 //! 个人中心独立管理表单和图片预览。设备列表仍复用分页面板。
-#[path = "profile_api.rs"]
 mod api;
 
-use crate::{AppWindow, Context, ProfileBridge, avatar, time_format};
+use crate::lifecycle::app;
+use crate::{AppWindow, ProfileBridge, avatar, time_format};
 use api::{Outcome, Photo, Request};
 use serde_json::Value;
 use slint::{ComponentHandle, Image};
@@ -103,8 +103,8 @@ fn has_draft(p: &ProfileBridge) -> bool {
     }))
 }
 
-fn finish(ui: &AppWindow, ctx: &Context, generation: u64, revision: u64, refresh: bool, result: Result<Outcome, String>) {
-    if ctx.generation() != generation { return; }
+fn finish(ui: &AppWindow, generation: u64, revision: u64, refresh: bool, result: Result<Outcome, String>) {
+    if app().generation() != generation { return; }
     let active = DRAFT.with_borrow(|draft| draft.revision == revision);
     let saved = matches!(&result, Ok(Outcome::Saved(_)));
     if !active && !saved && !matches!(&result, Ok(Outcome::Password)) { return; }
@@ -113,9 +113,9 @@ fn finish(ui: &AppWindow, ctx: &Context, generation: u64, revision: u64, refresh
     if let Ok(Outcome::Saved(Ok(record)) | Outcome::Loaded(record)) = &result {
         let user = text(record, "username");
         let path = record["avatar"].as_str().filter(|path| !path.is_empty()).map(String::from);
-        let changed = path != ctx.avatar_path();
-        let previous = ctx.username();
-        if !ctx.update_profile(generation, user.to_owned(), path) { return; }
+        let changed = path != app().avatar_path();
+        let previous = app().username();
+        if !app().update_profile(generation, user.to_owned(), path) { return; }
         if previous != user {
             #[cfg(windows)]
             crate::auth::remember::rename(ui, &previous, user);
@@ -123,13 +123,13 @@ fn finish(ui: &AppWindow, ctx: &Context, generation: u64, revision: u64, refresh
             ui.set_initials(user.chars().take(1).collect::<String>().to_uppercase().into());
         }
         // 静态服务修复后 URL 往往没有变化，显式刷新也要允许重试同一路径。
-        if changed || refresh || (!saved && ui.get_avatar().size().width == 0 && ctx.avatar_path().is_some()) {
+        if changed || refresh || (!saved && ui.get_avatar().size().width == 0 && app().avatar_path().is_some()) {
             if active && saved && p.get_avatar_dirty() {
                 avatar::replace(ui, p.get_avatar());
-            } else if ctx.avatar_path().is_none() {
+            } else if app().avatar_path().is_none() {
                 avatar::replace(ui, Image::default());
             } else {
-                avatar::load(ui, ctx);
+                avatar::load(ui);
             }
         }
     }
@@ -175,7 +175,7 @@ fn finish(ui: &AppWindow, ctx: &Context, generation: u64, revision: u64, refresh
     }
 }
 
-pub fn install(ui: &AppWindow, ctx: Context) {
+pub fn install(ui: &AppWindow) {
     let weak = ui.as_weak();
     ui.global::<ProfileBridge>().on_action(move |cmd| {
         let Some(ui) = weak.upgrade() else { return };
@@ -194,8 +194,8 @@ pub fn install(ui: &AppWindow, ctx: Context) {
         let refresh = action == "refresh";
         if refresh {
             if has_draft(&p) {
-                if ui.get_avatar().size().width == 0 && ctx.avatar_path().is_some() {
-                    avatar::load(&ui, &ctx);
+                if ui.get_avatar().size().width == 0 && app().avatar_path().is_some() {
+                    avatar::load(&ui);
                 }
                 p.set_status("有未保存的修改，已保留当前表单".into());
                 return;
@@ -219,15 +219,14 @@ pub fn install(ui: &AppWindow, ctx: Context) {
             Ok(req) => req,
             Err(e) => { p.set_status(e.into()); return; }
         };
-        let Ok(client) = ctx.client() else { return };
+        let Ok(client) = app().client() else { return };
         p.set_busy(true);
         let revision = DRAFT.with_borrow(|d| d.revision);
-        let generation = ctx.generation();
-        let current = ctx.clone();
+        let generation = app().generation();
         let weak = weak.clone();
-        ctx.handle.spawn(async move {
+        app().handle.spawn(async move {
             let result = api::execute(&client, req).await;
-            let _ = weak.upgrade_in_event_loop(move |ui| finish(&ui, &current, generation, revision, refresh, result));
+            let _ = weak.upgrade_in_event_loop(move |ui| finish(&ui, generation, revision, refresh, result));
         });
     });
 }

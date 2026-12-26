@@ -6,13 +6,15 @@ pub(crate) mod incoming;
 pub(crate) mod labels;
 mod media;
 mod preview;
+pub(crate) mod quick_paste;
 mod shares;
 pub(crate) mod quick_tasks;
 pub(crate) mod spaces;
 mod thumbnails;
 mod transfer;
 mod watch;
-use crate::{AppWindow, Context, LibraryBridge};
+use crate::lifecycle::app;
+use crate::{AppWindow, LibraryBridge};
 use api::client::{ApiClient, ApiResponse};
 use data::{Grid, Item};
 use serde_json::{Value, json};
@@ -58,7 +60,7 @@ fn data<T>(r: ApiResponse<T>) -> Result<T, String> {
     check(r)?.ok_or("服务器未返回数据".into())
 }
 
-pub fn open(ui: &AppWindow, _: &Context, page: &str) {
+pub fn open(ui: &AppWindow, page: &str) {
     let mode = match page {
         "List" | "ViewCatalog" => "disks",
         "Upload" => "upload-space",
@@ -118,16 +120,15 @@ pub(crate) fn copy_link(value: String) -> Result<(), String> {
     clipboard(value)
 }
 
-pub fn install(ui: &AppWindow, ctx: Context) {
+pub fn install(ui: &AppWindow) {
     shares::install(ui);
-    spaces::install(ui, ctx.clone());
-    let state = incoming::shared(ctx.clone());
-    quick_tasks::install(ui, state.clone());
-    preview::install(ui, ctx.clone(), state.clone());
+    spaces::install(ui);
+    quick_tasks::install(ui);
+    preview::install(ui);
     let weak = ui.as_weak();
     ui.global::<LibraryBridge>().on_action(move |action| {
         let Some(ui) = weak.upgrade() else { return };
-        if let Err(e) = dispatch(&ui, &ctx, &state, &action) {
+        if let Err(e) = dispatch(&ui, &action) {
             ui.set_notice(e.into());
         }
     });
@@ -174,12 +175,13 @@ impl State {
     }
 }
 
-fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Result<(), String> {
+fn dispatch(ui: &AppWindow, action: &str) -> Result<(), String> {
+    let state = incoming::shared();
     if action == "leave-files" || action.starts_with("open:") {
         preview::close(ui);
     }
     let b = ui.global::<LibraryBridge>();
-    let generation = ctx.generation();
+    let generation = app().generation();
     let mut s = state.lock().unwrap();
     if action == "detach" {
         s.cancel_previews();
@@ -292,7 +294,7 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
                 }
                 format!(
                     "{}/v1/file/share-link/download/{}",
-                    ctx.client()?.server_url(),
+                    app().client()?.server_url(),
                     item.key
                 )
             };
@@ -339,7 +341,7 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
         "enter" if s.q.mode == "disks" => return Err("此存储空间不可访问".into()),
         "enter" if s.q.mode == "files" && selected >= 0 => {
             drop(s);
-            return preview::open(ui, ctx, state, selected as usize);
+            return preview::open(ui, selected as usize);
         }
         "enter" => return Ok(()),
         value if value.starts_with("ancestor:") && s.q.mode == "files" && data::private_path(&s.q.path) => {
@@ -388,7 +390,7 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
                 return Err("请选择文件".into());
             }
             drop(s);
-            return transfer::start(ui, ctx, state, action, item, None);
+            return transfer::start(action, item, None);
         }
         a => {
             s.q = Query {
@@ -456,12 +458,11 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
         s.grid.current_path = data::directory_label(&q.path);
     }
     display(ui, &mut s);
-    let client = ctx.client()?;
+    let client = app().client()?;
     b.set_busy(true);
     let weak = ui.as_weak();
     let state = state.clone();
-    let context = ctx.clone();
-    let task = ctx.handle.spawn(async move {
+    let task = app().handle.spawn(async move {
         let result: Result<String, String> = async {
             use api::{
                 file::{api as f, params::*},
@@ -569,7 +570,7 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
                                     _ => "two_way",
                                 }
                                 .into(),
-                                owner_device_id: context.device_id(),
+                                owner_device_id: app().device_id(),
                             },
                         )
                         .await?,
@@ -594,7 +595,7 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let mut s = state.lock().unwrap();
             // 请求返回前可能已切页或重新登录，过期结果不能覆盖当前页面。
-            if context.generation() != generation
+            if app().generation() != generation
                 || s.generation != generation
                 || s.serial != serial
             {
@@ -621,7 +622,7 @@ fn dispatch(ui: &AppWindow, ctx: &Context, state: &Shared, action: &str) -> Resu
                     s.grid = g;
                     display(&ui, &mut s);
                     if s.q.mode == "files" && ui.get_library() {
-                        s.previews = thumbnails::start(&ui, &context, &state, &s);
+                        s.previews = thumbnails::start(&ui, &state, &s);
                     }
                 }
                 Err(e) => {

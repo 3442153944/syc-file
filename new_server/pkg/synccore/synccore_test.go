@@ -2,6 +2,7 @@ package synccore
 
 import (
 	"bytes"
+	"encoding/hex"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -83,6 +84,39 @@ func TestSmoke(t *testing.T) {
 	}
 	if !bytes.Equal(got, data) {
 		t.Fatalf("落盘内容与原始不一致")
+	}
+}
+
+func TestFileHash(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.bin")
+	if err := os.WriteFile(empty, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := FileHash(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const emptyHash = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+	if got != emptyHash {
+		t.Fatalf("empty FileHash = %s, 期望 %s", got, emptyHash)
+	}
+
+	data := bytes.Repeat([]byte("filesync-file-hash-test"), 60000)
+	path := filepath.Join(dir, "multi-chunk.bin")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = FileHash(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := HashChunk(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != hex.EncodeToString(want) {
+		t.Fatalf("FileHash = %s, 期望 %x", got, want)
 	}
 }
 

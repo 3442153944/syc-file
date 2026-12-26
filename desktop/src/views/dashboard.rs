@@ -1,5 +1,6 @@
 //! 首页并发加载各项指标。单个接口不可用时保留其余结果，不用零值代替未知数据。
-use crate::{AppWindow, Context, Disk, Metric, Overview, table};
+use crate::lifecycle::app;
+use crate::{AppWindow, Disk, Metric, Overview, table};
 use serde_json::Value;
 use slint::ComponentHandle;
 use std::collections::HashMap;
@@ -214,9 +215,9 @@ pub(crate) fn on_monitor(ui: &AppWindow, content: &Value) {
     }
 }
 
-fn sample(ui: &AppWindow, ctx: &Context) {
+fn sample(ui: &AppWindow) {
     if crate::websocket::monitor_live() { return; }
-    let Ok(api) = ctx.client() else { return };
+    let Ok(api) = app().client() else { return };
     let o = ui.global::<Overview>();
     if o.get_sampling() || ui.get_page() != "Dashboard" {
         return;
@@ -224,7 +225,7 @@ fn sample(ui: &AppWindow, ctx: &Context) {
     o.set_sampling(true);
     let revision = o.get_revision();
     let weak = ui.as_weak();
-    ctx.handle.spawn(async move {
+    app().handle.spawn(async move {
         let system = read(&api, "/monitor/system").await;
         let network = if system.is_object() {
             Value::Null
@@ -265,23 +266,21 @@ pub fn reset(ui: &AppWindow) {
     ));
     o.set_state("加载中…".into());
 }
-pub fn refresh(ui: &AppWindow, ctx: &Context) {
-    let Ok(api) = ctx.client() else { return };
+pub fn refresh(ui: &AppWindow) {
+    let Ok(api) = app().client() else { return };
     reset(ui);
     let o = ui.global::<Overview>();
     let revision = o.get_revision();
     o.set_sampling(true);
     let weak = ui.as_weak();
-    let observer = ctx.clone();
     o.on_sample(move || {
         if let Some(ui) = weak.upgrade() {
-            sample(&ui, &observer);
+            sample(&ui);
         }
     });
     let weak = ui.as_weak();
-    let session = ctx.clone();
-    let generation = ctx.generation();
-    ctx.handle.spawn(async move {
+    let generation = app().generation();
+    app().handle.spawn(async move {
         let args = HashMap::from([("days", "1".to_string())]);
         let (quota, system, net, tasks, conflicts, history, points) = tokio::join!(
             read(&api, "/storage/mine"),
@@ -293,7 +292,7 @@ pub fn refresh(ui: &AppWindow, ctx: &Context) {
             api.get::<Value>("/monitor/history", Some(&args))
         );
         let _ = weak.upgrade_in_event_loop(move |ui| {
-            if session.generation() != generation || ui.get_page() != "Dashboard" {
+            if app().generation() != generation || ui.get_page() != "Dashboard" {
                 return;
             }
             let o = ui.global::<Overview>();

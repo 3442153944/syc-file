@@ -136,7 +136,7 @@ class SyncListViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun realign() { SyncEngine.triggerCatchUp() }
+    fun realign() { SyncEngine.forceAlign() }
 
     fun deleteConflict(id: Long) {
         markBusy(id, true)

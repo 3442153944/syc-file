@@ -1,25 +1,24 @@
 //! 系统状态独立采样。切换维度只更新下半区，避免重复下载整段历史。
+use crate::lifecycle::app;
 use super::{data, plot};
-use crate::{AppWindow, Context, PanelsBridge, PlotBridge, SystemBridge, Volume};
+use crate::{AppWindow, PanelsBridge, PlotBridge, SystemBridge, Volume};
 use serde_json::{Value, json};
 use slint::{ComponentHandle, Model};
 use std::collections::HashMap;
 
-pub fn install(ui: &AppWindow, ctx: Context) {
+pub fn install(ui: &AppWindow) {
     let weak = ui.as_weak();
-    let observer = ctx.clone();
     ui.global::<SystemBridge>().on_sample(move || {
         if let Some(ui) = weak.upgrade() {
-            sample(&ui, &observer);
+            sample(&ui);
         }
     });
     let weak = ui.as_weak();
-    let observer = ctx.clone();
     ui.global::<SystemBridge>().on_all_processes(move || {
         if let Some(ui) = weak.upgrade() {
             ui.global::<PanelsBridge>().set_selected(-1);
             ui.global::<PanelsBridge>().set_detail("".into());
-            processes(&ui, &observer, "");
+            processes(&ui, "");
         }
     });
     let weak = ui.as_weak();
@@ -31,19 +30,19 @@ pub fn install(ui: &AppWindow, ctx: Context) {
         let b = ui.global::<PanelsBridge>();
         ui.global::<PlotBridge>().set_days(days);
         match b.get_current().as_str() {
-            "Processes" => processes(&ui, &ctx, &ui.global::<SystemBridge>().get_process_name()),
+            "Processes" => processes(&ui, &ui.global::<SystemBridge>().get_process_name()),
             "CpuHistory" | "NetHistory" => {
                 // 允许快速切换区间，run 的修订号负责丢弃先前请求。
                 b.set_busy(false);
                 plot::clear(&ui);
-                super::run(&ui, &ctx, "刷新");
+                super::run(&ui, "刷新");
             }
             _ => {}
         }
     });
 }
 
-pub fn enter(ui: &AppWindow, ctx: &Context, page: &str) {
+pub fn enter(ui: &AppWindow, page: &str) {
     let b = ui.global::<SystemBridge>();
     b.set_process_revision(b.get_process_revision().wrapping_add(1));
     b.set_process_name("".into());
@@ -61,13 +60,13 @@ pub fn enter(ui: &AppWindow, ctx: &Context, page: &str) {
         b.set_status("".into());
     }
     if page == "System" {
-        sample(ui, ctx);
+        sample(ui);
     } else if page == "Processes" {
-        processes(ui, ctx, "");
+        processes(ui, "");
     }
 }
 
-fn sample(ui: &AppWindow, ctx: &Context) {
+fn sample(ui: &AppWindow) {
     let b = ui.global::<SystemBridge>();
     if crate::websocket::monitor_live() && b.get_host().row_count() > 0 {
         b.set_live(true);
@@ -77,11 +76,11 @@ fn sample(ui: &AppWindow, ctx: &Context) {
     if b.get_busy() || ui.get_page() != "System" {
         return;
     }
-    let Ok(api) = ctx.client() else { return };
+    let Ok(api) = app().client() else { return };
     b.set_busy(true);
     let revision = b.get_revision();
     let weak = ui.as_weak();
-    ctx.handle.spawn(async move {
+    app().handle.spawn(async move {
         let result = api
             .get::<Value>("/monitor/system", None)
             .await
@@ -184,15 +183,15 @@ pub fn publish(ui: &AppWindow, value: &Value) {
 }
 
 // 列表按最新一帧刷新；曲线单独拉取，按进程名合并同名实例，跨重启不依赖 PID。
-pub fn processes(ui: &AppWindow, ctx: &Context, name: &str) {
-    let Ok(api) = ctx.client() else { return };
+pub fn processes(ui: &AppWindow, name: &str) {
+    let Ok(api) = app().client() else { return };
     let b = ui.global::<SystemBridge>();
     b.set_process_name(name.into());
     if name.is_empty() {
         let historical = !b.get_snapshot().is_empty();
         super::stack::clear(ui);
         if historical {
-            super::run(ui, ctx, "刷新");
+            super::run(ui, "刷新");
         }
     }
     b.set_process_status("正在读取进程历史…".into());
@@ -202,7 +201,7 @@ pub fn processes(ui: &AppWindow, ctx: &Context, name: &str) {
     let days = ui.global::<PlotBridge>().get_days();
     let name = name.to_owned();
     let weak = ui.as_weak();
-    ctx.handle.spawn(async move {
+    app().handle.spawn(async move {
         let mut args = HashMap::from([("days", days.to_string())]);
         if !name.is_empty() {
             args.insert("name", name.clone());

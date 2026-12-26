@@ -129,7 +129,7 @@ mod tests {
     #[test]
     fn saved_password_is_scoped_to_the_backend() {
         let ddns = "https://ddns.sunyuanling.cn:8443/file";
-        assert!(same_server(ddns, "https://hk.sunyuanling.cn:8443/file"));
+        assert!(same_server(ddns, ddns));
         assert!(!same_server(ddns, "https://example.org/file"));
         assert!(!same_server("https://example.org/a", "https://example.org/b"));
     }

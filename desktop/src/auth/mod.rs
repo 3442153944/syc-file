@@ -1,5 +1,6 @@
 //! 登录、注册、初始化和重置密码。节点探测不携带任何账号信息，单独由 nodes 管理。
-use crate::{AppWindow, Context, avatar, menu};
+use crate::lifecycle::app;
+use crate::{AppWindow, avatar, menu};
 #[cfg(windows)]
 pub(crate) mod remember;
 #[cfg(windows)]
@@ -28,7 +29,6 @@ enum ResultPage {
 }
 
 async fn submit(
-    ctx: &Context,
     mode: &str,
     user: &str,
     password: &str,
@@ -40,7 +40,7 @@ async fn submit(
     if user.is_empty() || password.is_empty() {
         return Err("请输入用户名和密码".into());
     }
-    let device = ctx.device_id();
+    let device = app().device_id();
     let anonymous = crate::diagnostics::observe(ApiClient::new(server, "", &device));
     if mode == "登录" {
         let r = api::login(
@@ -85,7 +85,7 @@ async fn submit(
     }
     Ok(ResultPage::Message(format!("{mode}成功，请登录")))
 }
-pub fn install(ui: &AppWindow, ctx: Context) {
+pub fn install(ui: &AppWindow) {
     let weak = ui.as_weak();
     ui.on_submit(move |mode, user, password, extra, address| {
         let Some(ui) = weak.upgrade() else { return };
@@ -95,7 +95,6 @@ pub fn install(ui: &AppWindow, ctx: Context) {
         ui.set_busy(true);
         ui.set_notice("".into());
         let weak = weak.clone();
-        let current = ctx.clone();
         let (mode, user, password, extra, address) = (
             mode.to_string(),
             user.to_string(),
@@ -104,8 +103,8 @@ pub fn install(ui: &AppWindow, ctx: Context) {
             address.to_string(),
         );
         // Slint 控件只能在界面线程访问。后台任务只持有本次提交的快照和窗口弱引用。
-        ctx.handle.spawn(async move {
-            let result = submit(&current, &mode, &user, &password, &extra, &address).await;
+        app().handle.spawn(async move {
+            let result = submit(&mode, &user, &password, &extra, &address).await;
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 ui.set_busy(false);
                 match result {
@@ -114,8 +113,8 @@ pub fn install(ui: &AppWindow, ctx: Context) {
                         remember::save(&ui, &user, &password, &address);
                         let user = info.username;
                         let level = info.level.unwrap_or_default();
-                        current.login(api, user.clone(), info.avatar);
-                        crate::websocket::start(current.clone());
+                        app().login(api, user.clone(), info.avatar);
+                        crate::websocket::start();
                         crate::diagnostics::record("INFO", "会话", "已登录，菜单加载完成");
                         crate::panels::set_actor(info.id, level);
                         crate::library::spaces::set_actor(&ui, info.id, level);
@@ -127,12 +126,12 @@ pub fn install(ui: &AppWindow, ctx: Context) {
                                 .into(),
                         );
                         ui.set_username(user.into());
-                        avatar::load(&ui, &current);
+                        avatar::load(&ui);
                         menus.clone().show(&ui);
                         crate::shell::remember_login(&ui, menus, info.id, level);
                         crate::hotkey::login(&ui, info.quick_share_hotkey.as_deref().unwrap_or(""));
-                        crate::library::incoming::after_login(&ui);
-                        crate::update::login(current.clone());
+                        crate::library::incoming::after_login();
+                        crate::update::login();
                     }
                     Ok(ResultPage::Message(m)) => {
                         ui.set_mode("登录".into());

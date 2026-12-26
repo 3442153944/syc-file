@@ -1,0 +1,178 @@
+import { Nodes, NodeEntry } from "@ui/components/node-switcher/bridge.slint";
+import { LineEdit, ListView } from "std-widgets.slint";
+import { YlButton, YlButtonStyle } from "@ui/components/yl-button.slint";
+import { Icons } from "@ui/assets/icons.slint";
+import { Theme, Card } from "@ui/theme.slint";
+
+// 只展示当前入口的连通性、往返延迟和服务信息。
+component NodeRow inherits Rectangle {
+    in property <NodeEntry> item;
+    in property <bool> active;
+    height: content.preferred-height + Theme.rpx(12);
+    background: root.active ? Theme.soft : transparent;
+    border-radius: Theme.rpx(6);
+    content := VerticalLayout {
+        padding: Theme.rpx(10); spacing: Theme.rpx(6);
+        HorizontalLayout {
+            spacing: Theme.rpx(8);
+            Text {
+                text: root.item.name; overflow: elide; horizontal-stretch: 1;
+                font-weight: 600; color: root.active ? Theme.primary : Theme.text;
+            }
+            if root.active : Text { text: "当前"; color: Theme.primary; }
+            if !root.item.editable : Text { text: "固定"; color: Theme.muted; }
+            Text {
+                text: root.item.state;
+                color: root.item.state == "不可达" ? Theme.danger
+                    : root.item.state.ends-with("ms") ? Theme.primary : Theme.muted;
+            }
+        }
+        Text { text: root.item.url; color: Theme.muted; font-size: Theme.rpx(13); wrap: char-wrap; }
+        if root.item.parent != "" : Text {
+            text: "上游  " + root.item.parent; color: Theme.muted; font-size: Theme.rpx(12); overflow: elide;
+        }
+        HorizontalLayout {
+            spacing: Theme.rpx(14);
+            Text {
+                text: root.item.detail; horizontal-stretch: 1; overflow: elide;
+                color: Theme.muted; font-size: Theme.rpx(12); vertical-alignment: center;
+            }
+            YlButton {
+                text: "测延迟"; variant: YlButtonStyle.link;
+                enabled: !root.item.testing;
+                clicked => { Nodes.error = ""; Nodes.detect(root.item.url); }
+            }
+            if !root.active : YlButton {
+                text: "切换"; variant: YlButtonStyle.link;
+                clicked => { Nodes.select(root.item.url, false); }
+            }
+            if root.item.editable : YlButton {
+                text: "编辑"; variant: YlButtonStyle.link; enabled: !root.item.testing;
+                clicked => { Nodes.edit(root.item.name, root.item.url, root.item.parent, false); }
+            }
+            if root.item.editable : YlButton {
+                text: "删除"; variant: YlButtonStyle.link; enabled: !root.item.testing;
+                clicked => { Nodes.edit(root.item.name, root.item.url, root.item.parent, true); }
+            }
+        }
+    }
+    Rectangle { y: parent.height - self.height; height: Theme.line; background: Theme.border; }
+}
+
+component NodeEditor inherits VerticalLayout {
+    spacing: Theme.rpx(10);
+    if Nodes.deleting : Text {
+        text: "确认删除「" + Nodes.draft-name + "」？"; color: Theme.danger; wrap: char-wrap;
+    }
+    if Nodes.deleting : Text { text: Nodes.original; color: Theme.muted; wrap: char-wrap; }
+    if !Nodes.deleting : VerticalLayout {
+        spacing: Theme.rpx(8);
+        Text { text: "节点名称"; color: Theme.text; }
+        LineEdit { text <=> Nodes.draft-name; placeholder-text: "留空使用服务器地址"; }
+        Text { text: "服务器地址"; color: Theme.text; }
+        LineEdit {
+            text <=> Nodes.draft-url;
+            placeholder-text: "https://";
+            accepted => { Nodes.save(Nodes.original, Nodes.draft-name, Nodes.draft-url, Nodes.draft-parent, false); }
+        }
+    }
+    if !Nodes.deleting : Text { text: "上游节点"; color: Theme.text; }
+    if !Nodes.deleting : ListView {
+        horizontal-scrollbar-policy: always-off;
+        vertical-stretch: 1;
+        for slot in (Nodes.items.length + 1) : YlButton {
+            private property <string> url: slot == 0 ? "" : Nodes.items[slot - 1].url;
+            private property <bool> current: slot != 0 && self.url == Nodes.original;
+            height: Theme.rpx(34);
+            enabled: !self.current;
+            variant: YlButtonStyle.flat;
+            description: slot == 0 ? "独立链路" : Nodes.items[slot - 1].name;
+            selected: self.url == Nodes.draft-parent;
+            Text {
+                x: Theme.rpx(10); width: parent.width - Theme.rpx(20);
+                text: parent.description + (parent.current ? "（自身）" : ""); overflow: elide; vertical-alignment: center;
+                color: parent.selected ? Theme.primary : Theme.text;
+            }
+            clicked => { Nodes.draft-parent = self.url; }
+        }
+    }
+    if Nodes.deleting : Rectangle { vertical-stretch: 1; }
+    HorizontalLayout {
+        spacing: Theme.rpx(8);
+        Rectangle { horizontal-stretch: 1; }
+        YlButton { text: "取消"; clicked => { Nodes.open(2); } }
+        if !Nodes.deleting : YlButton {
+            text: "保存";
+            clicked => { Nodes.save(Nodes.original, Nodes.draft-name, Nodes.draft-url, Nodes.draft-parent, false); }
+        }
+        YlButton {
+            text: Nodes.deleting ? "确认删除" : "保存并切换";
+            variant: Nodes.deleting ? YlButtonStyle.danger : YlButtonStyle.primary;
+            clicked => {
+                if Nodes.deleting { Nodes.remove(Nodes.original); }
+                else { Nodes.save(Nodes.original, Nodes.draft-name, Nodes.draft-url, Nodes.draft-parent, true); }
+            }
+        }
+    }
+}
+
+export component NodeManager inherits Rectangle {
+    in property <string> server;
+    background: Theme.scrim;
+    TouchArea { clicked => { if !Nodes.editing { Nodes.open(0); } } }
+    Card {
+        width: min(root.width * 0.94, Theme.rpx(Nodes.editing ? 480 : 660));
+        height: min(root.height * 0.94, Theme.rpx(!Nodes.editing ? 566 : Nodes.deleting ? 244 : 492));
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        drop-shadow-color: Theme.auth-shadow; drop-shadow-blur: Theme.rpx(18);
+        TouchArea {}
+        VerticalLayout {
+            padding: Theme.rpx(16); spacing: Theme.rpx(12);
+            HorizontalLayout {
+                Text {
+                    text: !Nodes.editing ? "网络节点" : Nodes.deleting ? "删除节点"
+                        : Nodes.original == "" ? "新增节点" : "编辑节点";
+                    color: Theme.text; font-weight: 600; font-size: Theme.rpx(18);
+                    vertical-alignment: center; horizontal-stretch: 1;
+                }
+                YlButton {
+                    width: Theme.rpx(34); variant: YlButtonStyle.icon-only; icon: Icons.close;
+                    description: "关闭"; clicked => { Nodes.open(Nodes.editing ? 2 : 0); }
+                }
+            }
+            if Nodes.error != "" : Text { text: Nodes.error; color: Theme.danger; wrap: char-wrap; }
+            if Nodes.editing : NodeEditor {}
+            if !Nodes.editing : ListView {
+                horizontal-scrollbar-policy: always-off;
+                vertical-stretch: 1;
+                for entry in Nodes.items : NodeRow { item: entry; active: entry.url == root.server; }
+            }
+            if !Nodes.editing : Rectangle { height: Theme.line; background: Theme.border; }
+            if !Nodes.editing : footer := HorizontalLayout {
+                // 同一排使用标准按钮高度，窄窗口优先保留操作文字。
+                private property <bool> compact: root.width < Theme.rpx(530);
+                private property <image> no-icon;
+                spacing: Theme.rpx(footer.compact ? 6 : 10);
+                YlButton {
+                    text: root.width < Theme.rpx(410) ? "" : "返回";
+                    description: "返回节点列表";
+                    icon: @image-url("@ui/assets/fa/ChevronLeft.svg");
+                    variant: YlButtonStyle.flat;
+                    clicked => { Nodes.open(1); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                YlButton {
+                    text: "全部检测";
+                    icon: footer.compact ? footer.no-icon : @image-url("@ui/assets/fa/Heartbeat.svg");
+                    clicked => { Nodes.detect(""); }
+                }
+                YlButton {
+                    icon: footer.compact ? footer.no-icon : @image-url("@ui/assets/fa/Plus.svg");
+                    text: "新增节点"; variant: YlButtonStyle.primary;
+                    clicked => { Nodes.edit("", "", "", false); }
+                }
+            }
+        }
+    }
+}

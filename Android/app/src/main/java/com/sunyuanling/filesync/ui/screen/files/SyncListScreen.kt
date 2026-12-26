@@ -206,7 +206,7 @@ fun SyncListScreen(navController: NavController) {
                                 ) {
                                     TextButton(
                                         onClick = { vm.realign() },
-                                    ) { Text("重新对齐", fontSize = 13.sp) }
+                                    ) { Text("强制与服务器对齐", fontSize = 13.sp) }
                                     TextButton(
                                         onClick = { confirmResolution = "accept_server" },
                                         enabled = state.conflicts.isNotEmpty()

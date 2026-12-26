@@ -1,9 +1,18 @@
-export struct NodeEntry { name:string, url:string, state:string, detail:string, }
+export struct NodeEntry {
+    name: string, url: string, state: string, detail: string,
+    editable: bool, testing: bool, parent: string, probe-id: int,
+}
 // 登录页和导航栏只观察这一份节点状态，登录成功后不重建网络配置。
 export global Nodes {
     in-out property <[NodeEntry]> items;
     in-out property <int> epoch;
-    in-out property <string> custom;
+    // 编辑时锁定原始地址，不依赖列表下标，检测或重排不会改变提交对象。
+    in-out property <string> original;
+    in-out property <string> draft-name;
+    in-out property <string> draft-url;
+    in-out property <string> draft-parent;
+    in-out property <bool> editing;
+    in-out property <bool> deleting;
     in-out property <string> pending;
     in-out property <string> error;
     // 弹层跟随实际触发按钮的位置，登录页与工作区的工具栏高度可以不同。
@@ -17,15 +26,32 @@ export global Nodes {
         self.anchor-y = bottom-edge;
         self.open(1);
     }
-    // 0 收起，1 选择线路，2 自定义节点。
+    // 0 收起，1 选择线路，2 节点管理。
     in-out property <int> panel;
     callback select(string,bool);
-    callback detect();
+    callback detect(string);
     callback refresh-current();
+    callback save(string, string, string, string, bool);
+    callback remove(string);
+    public function edit(name: string, url: string, upstream: string, deleting: bool) {
+        self.error = "";
+        self.original = url;
+        self.draft-name = name;
+        self.draft-url = url;
+        self.draft-parent = upstream;
+        self.deleting = deleting;
+        self.editing = true;
+    }
     public function open(index:int) {
         self.hover-open = false;
         self.over-panel = false;
         self.pending = "";
+        self.editing = false;
+        self.deleting = false;
+        self.original = "";
+        self.draft-name = "";
+        self.draft-url = "";
+        self.draft-parent = "";
         self.error = "";
         self.panel = index;
     }

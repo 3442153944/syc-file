@@ -157,6 +157,17 @@ func (e *Engine) dispatchToOthers(userID uint, source string, folder model.SyncF
 // Reaper 每 30s 把它们全部重新入队 → 每条一次 SELECT，设备一多就是持续的读库风暴。
 func (e *Engine) createAndEnqueueTask(userID uint, source, target string, folder model.SyncFolder, r FileChangeReport, fileID uint64, taskType, hash string) uint64 {
 	ctx := context.Background()
+	if taskType == model.TaskTypeDownload && hash == "" && fileID > 0 {
+		var file model.File
+		if err := e.db.First(&file, fileID).Error; err == nil {
+			hash = e.ensureFileHash(&file)
+		}
+	}
+	if taskType == model.TaskTypeDownload && hash == "" {
+		logger.Logger.Warn("跳过缺少有效文件哈希的下载任务",
+			zap.String("target", target), zap.String("path", r.RelativePath), zap.Uint64("file_id", fileID))
+		return 0
+	}
 
 	// 已有未结算的同路径同类型任务 → 复用它（顺带把内容指纹刷新成最新的 trunk），不再新建行。
 	// syncing 的不复用：客户端正拿着老 hash 在传，覆盖它会让那次传输的校验对不上。

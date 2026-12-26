@@ -15,12 +15,12 @@ class BootReceiver : BroadcastReceiver() {
         // 升级后旧可执行文件已失效。独立宿主与通知分别恢复，不能因没有自动同步映射就丢掉手动队列。
         val pending = goAsync()
         val app = context.applicationContext
-        val boot = intent.action == Intent.ACTION_BOOT_COMPLETED
+        // 保活与传输服务均为 specialUse；Android 15+ 的开机广播仅限制 dataSync 等类型。
+        val canNotify = true
         kotlin.concurrent.thread(name = "FileSyncRestore") {
             try {
                 val provider = com.sunyuanling.filesync.core.ClientCoreProvider
                 val plan = provider.state(org.json.JSONObject().put("op","plan"))
-                val canNotify = !boot || android.os.Build.VERSION.SDK_INT < 35
                 if (plan.optBoolean("active")) {
                     com.sunyuanling.filesync.service.SyncRecoveryJob.schedule(app,plan)
                     if (canNotify) runCatching {

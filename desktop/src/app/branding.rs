@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 #[cfg(windows)]
 pub fn register_app_id() {
     use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
-    let id: Vec<u16> = include_str!("../installer/app-id.txt").trim().encode_utf16().chain([0]).collect();
+    let id: Vec<u16> = include_str!("../../installer/app-id.txt").trim().encode_utf16().chain([0]).collect();
     let hr = unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
     if hr < 0 {
         crate::diagnostics::record("WARN", "窗口", format!("设置应用标识失败，HRESULT={hr:#010x}"));
@@ -17,7 +17,7 @@ pub fn register_app_id() {
 }
 
 fn original_logo() -> image::RgbaImage {
-    let mut original = image::load_from_memory(include_bytes!("../ui/assets/cloud.png"))
+    let mut original = image::load_from_memory(include_bytes!("../../ui/assets/cloud.png"))
         .expect("内置应用图标损坏")
         .into_rgba8();
     // 先预乘透明度，避免完全透明的背景色混入云朵边缘。

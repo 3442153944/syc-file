@@ -1,5 +1,5 @@
 //! 将监控、设备和管理接口的不同响应结构归一为面板快照。
-use crate::Context;
+use crate::lifecycle::app;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use sys_core::client_core::api::{
@@ -39,7 +39,6 @@ pub fn paged(page: &str) -> bool {
 
 /// 根据页面选择接口和查询参数，网络请求期间不持有任何 Slint 组件。
 pub async fn fetch(
-    ctx: &Context,
     page: &str,
     number: i32,
     key: &str,
@@ -98,7 +97,7 @@ pub async fn fetch(
             "/update/releases"
         }
         "ServerSettings" | "Speedtest" => {
-            let server = ctx.server();
+            let server = app().server();
             let (ms, info) = ping_url(&server).await?;
             return Ok(Snapshot {
                 records: vec![
@@ -114,7 +113,7 @@ pub async fn fetch(
         }
         _ => return Err("当前客户端暂未接入此页面".into()),
     };
-    let client: ApiClient = ctx.client()?;
+    let client: ApiClient = app().client()?;
     let data = response(client.get(path, Some(&params)).await?)?;
     let records = match page {
         "Processes" | "DiskIO" => &data[0]["processes"],
@@ -147,7 +146,7 @@ pub async fn fetch(
         }
         "LoginDevices" => {
             metrics = vec![
-                format!("账号  {}", ctx.username()),
+                format!("账号  {}", app().username()),
                 format!("设备  {}", text(&data["total"])),
             ];
             &data["list"]

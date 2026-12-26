@@ -125,6 +125,21 @@ pub async fn quick_share_upload(
     on_progress: ProgressFn,
     config: &PlannerSettings,
 ) -> Result<protocol::QuickShareCompleteData, String> {
+    quick_share_upload_with_entry(
+        client, file, remote_dir, options, on_progress, config, || Ok(String::new()),
+    ).await
+}
+
+/// 上传结束后再读取首选分享入口，不改变分片使用的会话快照。
+pub async fn quick_share_upload_with_entry(
+    client: &Client,
+    file: &Path,
+    remote_dir: &str,
+    options: &UploadOptions,
+    on_progress: ProgressFn,
+    config: &PlannerSettings,
+    preferred_entry: impl FnOnce() -> Result<String, String>,
+) -> Result<protocol::QuickShareCompleteData, String> {
     let session_client = client.for_upload_session();
     let v = upload_inner(
         &session_client,
@@ -141,8 +156,7 @@ pub async fn quick_share_upload(
         data.entry_candidates
             .push(session_client.server_url().to_string());
     }
-    data.entry_candidates
-        .sort_by_key(|url| !url.starts_with("https://"));
+    order_share_entries(&mut data.entry_candidates, &preferred_entry()?);
     for base in &data.entry_candidates {
         let url = format!("{}{}", base.trim_end_matches('/'), data.url_path);
         if session_client.probe_share_url(&url).await.is_ok() {
@@ -151,6 +165,26 @@ pub async fn quick_share_upload(
         }
     }
     Err("文件已完成，但所有分享入口均不可下载；未复制失效链接".into())
+}
+
+fn order_share_entries(entries: &mut Vec<String>, selected: &str) {
+    entries.sort_by_key(|url| !url.starts_with("https://"));
+    let preferred = selected.trim_end_matches('/');
+    if !preferred.is_empty() {
+        entries.retain(|base| base.trim_end_matches('/') != preferred);
+        entries.insert(0, preferred.to_owned());
+    }
+}
+
+#[test]
+fn selected_entry_precedes_https_fallbacks() {
+    let mut entries = vec!["http://lan/".into(), "https://relay".into()];
+    order_share_entries(&mut entries, "");
+    assert_eq!(entries, ["https://relay", "http://lan/"]);
+    order_share_entries(&mut entries, "http://lan");
+    assert_eq!(entries, ["http://lan", "https://relay"]);
+    order_share_entries(&mut entries, "http://new/");
+    assert_eq!(entries, ["http://new", "https://relay", "http://lan"]);
 }
 
 /// upload() / quick_share_upload() 共用主流程，返回 complete 响应的原始 JSON。
